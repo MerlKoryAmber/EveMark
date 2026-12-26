@@ -4,7 +4,10 @@ MK Jitawatch — локальный стол. Exe: JitaWatch.exe. Карта: do
 Каталог: C:\Code\jita-watch
 Живой: publish\JitaWatch.exe, http://127.0.0.1:8741, data\jita.db
 
-Сейчас: probe — покупка/продажа Jita по дням + station_days; сигнал 48 ч. Галка плюсовой маржи. Приёмки нет.
+Сейчас: портфель — макс. конкурентов (`pf_max_competitors`). Probe buy/sell по дням; сигнал 48 ч; галка плюсовой маржи. Приёмки нет.
 Хвост аудита: доля портфеля≠movers; Нетто≠сутки; partial RelistCost; Anomaly hist; no_trade rebuild. Ещё: ESI 62593; SDE; SSO; бэктест; OrTools.
 
 Идеи / на потом: keep_days осмыслить, графики в карточке, полный рефайн.
+
+26.12.2026 МСК, Claude: правила из MKMG (`CLAUDE.md` §1–2, §21–26), граф graphify, хук, правило Cursor. РЕАЛИЗОВАНО НО НЕ ПРИНЯТО, не закоммичено.
+Хвост: портфель считает перестановку с одной штуки, а не с партии (`Portfolio.cs`, `BuildCandidate`) — прибыль/сутки завышена. Хвост: `alert`/`prompt` в списке исключённых портфеля (`index.html`), §26.

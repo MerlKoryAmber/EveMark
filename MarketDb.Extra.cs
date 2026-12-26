@@ -53,6 +53,7 @@ public sealed partial class MarketDb
                 Math.Max(0, ParseLong(map, "pf_min_profit_day", 1_000_000)),
                 Math.Max(0, ParseInt(map, "pf_min_hours", 6)),
                 Math.Max(0, ParseLong(map, "pf_min_volume_day", 10)),
+                Math.Max(0, ParseInt(map, "pf_max_competitors", 0)),
                 Math.Max(0, ParseInt(map, "pf_max_relists_day", 12)),
                 ParseBool(map, "pf_source_jita", true),
                 ParseBool(map, "pf_source_perimeter", true),
@@ -77,6 +78,7 @@ public sealed partial class MarketDb
             await UpsertSettingAsync(conn, "pf_min_profit_day", s.MinProfitDay.ToString(CultureInfo.InvariantCulture));
             await UpsertSettingAsync(conn, "pf_min_hours", s.MinHours.ToString(CultureInfo.InvariantCulture));
             await UpsertSettingAsync(conn, "pf_min_volume_day", s.MinVolumeDay.ToString(CultureInfo.InvariantCulture));
+            await UpsertSettingAsync(conn, "pf_max_competitors", Math.Max(0, s.MaxCompetitors).ToString(CultureInfo.InvariantCulture));
             await UpsertSettingAsync(conn, "pf_max_relists_day", s.MaxRelistsDay.ToString(CultureInfo.InvariantCulture));
             await UpsertSettingAsync(conn, "pf_source_jita", s.SourceJita ? "1" : "0");
             await UpsertSettingAsync(conn, "pf_source_perimeter", s.SourcePerimeter ? "1" : "0");

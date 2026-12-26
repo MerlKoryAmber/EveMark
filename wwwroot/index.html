@@ -999,6 +999,9 @@
               <label class="field" title="Медиана объёма/сутки (как на закупе). Ниже порога не брать.">Мин. объём/сут
                 <input id="pf-min-volume" class="isk-input" data-g="1" type="text" inputmode="numeric" value="10">
               </label>
+              <label class="field" title="Как столбец «Конкурентов» (max ордеров в полосе 1%). Выше порога не брать. 0 — без лимита.">Макс. конкурентов
+                <input id="pf-max-competitors" type="number" min="0" step="1" value="0">
+              </label>
             </div>
             <div class="fields-check" style="margin-top:8px">
               <label class="field"><input id="pf-src-jita" type="checkbox" checked> Jita</label>
@@ -2466,6 +2469,7 @@
         minProfitDay: String(parseIskFlexible(document.getElementById("pf-min-profit").value)),
         minHours: document.getElementById("pf-min-hours").value || "6",
         minVolumeDay: String(parseIskFlexible(document.getElementById("pf-min-volume").value)),
+        maxCompetitors: document.getElementById("pf-max-competitors").value || "0",
         jita: document.getElementById("pf-src-jita").checked ? "true" : "false",
         perimeter: document.getElementById("pf-src-perimeter").checked ? "true" : "false"
       });
@@ -2489,6 +2493,7 @@
       document.getElementById("pf-min-profit").value = iskWhole.format(s.minProfitDay ?? 1_000_000);
       document.getElementById("pf-min-hours").value = s.minHours ?? 6;
       document.getElementById("pf-min-volume").value = iskWhole.format(s.minVolumeDay ?? 10);
+      document.getElementById("pf-max-competitors").value = s.maxCompetitors ?? 0;
       document.getElementById("pf-src-jita").checked = s.sourceJita !== false;
       document.getElementById("pf-src-perimeter").checked = s.sourcePerimeter !== false;
       pfSlotsModeUi();
@@ -2511,6 +2516,7 @@
         minProfitDay: parseIskFlexible(document.getElementById("pf-min-profit").value),
         minHours: Number(document.getElementById("pf-min-hours").value) || 0,
         minVolumeDay: parseIskFlexible(document.getElementById("pf-min-volume").value),
+        maxCompetitors: Number(document.getElementById("pf-max-competitors").value) || 0,
         maxRelistsDay: lastPortfolio?.settings?.maxRelistsDay ?? 12,
         sourceJita: document.getElementById("pf-src-jita").checked,
         sourcePerimeter: document.getElementById("pf-src-perimeter").checked
@@ -2552,7 +2558,7 @@
         `${isk.format(t.profit_day)}/сутки · ${dec.format(t.roi_day_pct)}%/сутки · оборот ${dec.format(t.avg_turnover_days)} дн`;
       const rj = dto.rejected_count || {};
       document.getElementById("pf-rejected").textContent =
-        `Отсеяно: нет маржи ${rj.no_margin || 0}, мало часов ${rj.low_hours || 0}, мало объёма ${rj.low_volume || 0}, ниже порога ${rj.low_profit || 0}, исключено ${rj.excluded || 0}, дубль Jita/Perimeter ${rj.dedup || 0}`;
+        `Отсеяно: нет маржи ${rj.no_margin || 0}, мало часов ${rj.low_hours || 0}, мало объёма ${rj.low_volume || 0}, много конкурентов ${rj.high_competitors || 0}, ниже порога ${rj.low_profit || 0}, исключено ${rj.excluded || 0}, дубль Jita/Perimeter ${rj.dedup || 0}`;
       const ex = (dto.settings && dto.settings.exclude) || [];
       document.getElementById("portfolio-excluded-btn").textContent = `Исключённые (${ex.length})`;
       renderPortfolioRows();

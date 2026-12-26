@@ -152,6 +152,7 @@ internal static class Program
             long? minProfitDay,
             int? minHours,
             long? minVolumeDay,
+            int? maxCompetitors,
             int? maxRelistsDay,
             bool? jita,
             bool? perimeter,
@@ -174,6 +175,7 @@ internal static class Program
                 MinProfitDay = minProfitDay ?? saved.MinProfitDay,
                 MinHours = minHours ?? saved.MinHours,
                 MinVolumeDay = minVolumeDay ?? saved.MinVolumeDay,
+                MaxCompetitors = maxCompetitors ?? saved.MaxCompetitors,
                 MaxRelistsDay = maxRelistsDay ?? saved.MaxRelistsDay,
                 SourceJita = jita ?? saved.SourceJita,
                 SourcePerimeter = perimeter ?? saved.SourcePerimeter

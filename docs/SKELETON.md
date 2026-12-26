@@ -27,9 +27,12 @@
 | `CLAUDE.md` | Метод агента. Читать до этой карты |
 | `docs/SKELETON.md` | Эта карта |
 | `CURSOR_HANDOFF.txt` | Короткий статус сессии |
+| `.claude/settings.json`, `.claude/hooks/graphify-gate.ps1` | Хук Claude Code: широкий поиск по коду — только через граф |
+| `.cursor/rules/claude-method.mdc` | Выжимка `CLAUDE.md` для Cursor (проверяющий) |
+| `tools/graphify.ps1`, `tools/graphify-setup.ps1`, `.graphifyignore` | Обёртка графа для Cursor и исключения. Остальное в `tools/` не в git |
 
 ## Не в git
-`bin/`, `obj/`, `publish/`, `data/`, базы. Живая база и лог: `publish\data\jita.db`, `publish\data\jita.log`. Каталог `data\` у исходников — не живой.
+`bin/`, `obj/`, `publish/`, `data/`, `graphify-out/` (граф, `graphify update .` после правок кода; исключён и из сборки), базы. Живая база и лог: `publish\data\jita.db`, `publish\data\jita.log`. Каталог `data\` у исходников — не живой.
 
 ## Запуск
 Публикация самодостаточная, Windows x64, .NET на той машине не нужен: `dotnet publish JitaWatch.csproj -c Release -r win-x64 --self-contained true -o publish`. Перед этим остановить `JitaWatch.exe` (файл занят). Старт с рабочим каталогом `publish`. `publish\data` не удалять. Копировать на другой компьютер всю папку `publish`. Если `data\jita.db` рядом с exe нет, старт спрашивает, создать ли новую. Отказ — выход, файл не создаётся.
@@ -81,6 +84,6 @@ SQLite WAL. Деньги в TEXT. Таблицы: `snapshot`, `quote`, `type_nam
 ## API
 `GET /api/status`, `GET|POST /api/settings`, `POST /api/collect`, `GET /api/recommendations`, `GET /api/signals`, `GET /api/haul`, `GET /api/haul/trips`, `GET /api/haul/trip`, `GET|POST /api/haul/settings`, `POST /api/haul/pack` (старый рюкзак), `GET /api/portfolio`, `GET /api/type/{id}/probe` (карточка: вердикт; `quotes` покупка/продажа Jita по дням; `history` ESI; `station_days` buy/sell при слежении), `GET /api/contracts`, `GET|POST /api/notes`, `GET /api/backtest/shout`, `POST /api/refine`, `GET /api/refine/ores`, `GET|POST|DELETE /api/watch`, `POST /api/watch/batch`, `POST /api/watch/poll`.
 Файлы: `Portfolio.cs`, `HaulTrip.cs`, `HaulPro.cs`, `Anomaly.cs`, `Refine.cs`, `MarketDb.Extra.cs`, `MarketDb.HaulTrip.cs`.
-Портфель (ТЗ): кандидаты с доски закупа; оптимизатор лагранж+trim; `pf_*` (в т.ч. `pf_min_volume_day`, по умолчанию 10 — медиана объёма/сутки); `--test-portfolio`.
+Портфель (ТЗ): кандидаты с доски закупа; оптимизатор лагранж+trim; `pf_*` (в т.ч. `pf_min_volume_day`=10 — медиана объёма/сутки; `pf_max_competitors`=0 — без лимита, иначе отсев по max ордеров в полосе 1% как столбец «Конкурентов»); `--test-portfolio`.
 Развоз «Рейс» (ТЗ `HAULING_SPEC`): подвкладка рядом с доской; `hl_*`; лоты instant/list/best из `location_quote` (полного стакана нет); глубина = touch; `best_sell_issued`/`best_buy_issued`. List: sell_post = min(ask−tick, max avg истории `hl_list_hist_days`=14, мин. best_sell хабов кроме A и B); ask старше `hl_list_max_ask_age_days`=7 — ask не якорь, остаётся min(история, те же соседи); V_B≥10, ≥3 sell, вилка≤2×, sell≤2×ask; `days_to_sell`≤горизонт; skip reject; жадный §5.2; `--test-haul`. UI: «Возраст ask», поля возраста/истории в «прочее»; меню столбцов доски не трогает рейс.
 Навигация: Закуп · Сигнал · Портфель · Развоз · Слежение · Ещё · Настройки. Последняя вкладка (и подвкладка Рейс) — в `localStorage` / hash, F5 не сбрасывает в Закуп.

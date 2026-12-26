@@ -18,6 +18,8 @@ public sealed record PortfolioSettings(
     long MinProfitDay = 1_000_000,
     int MinHours = 6,
     long MinVolumeDay = 10,
+    /// <summary>Макс. конкурентов (как в столбце портфеля). 0 — без лимита.</summary>
+    int MaxCompetitors = 0,
     int MaxRelistsDay = 12,
     bool SourceJita = true,
     bool SourcePerimeter = true,
@@ -104,6 +106,7 @@ public sealed record PortfolioRejected(
     [property: JsonPropertyName("low_hours")] int LowHours,
     [property: JsonPropertyName("low_volume")] int LowVolume,
     [property: JsonPropertyName("low_profit")] int LowProfit,
+    [property: JsonPropertyName("high_competitors")] int HighCompetitors,
     int Excluded,
     int Dedup);
 
@@ -137,12 +140,13 @@ public static class PortfolioBuilder
         string? snapshotTime)
     {
         var exclude = new HashSet<int>(settings.Exclude ?? []);
-        var rejected = new PortfolioRejected(0, 0, 0, 0, 0, 0);
+        var rejected = new PortfolioRejected(0, 0, 0, 0, 0, 0, 0);
         var built = new List<PortfolioCandidate>();
         var noMargin = 0;
         var lowHours = 0;
         var lowVolume = 0;
         var lowProfit = 0;
+        var highCompetitors = 0;
         var excluded = 0;
 
         foreach (var (row, loc) in sourced)
@@ -192,6 +196,12 @@ public static class PortfolioBuilder
                 continue;
             }
 
+            if (settings.MaxCompetitors > 0 && cand.Competitors > settings.MaxCompetitors)
+            {
+                highCompetitors++;
+                continue;
+            }
+
             if (cand.ProfitMax < settings.MinProfitDay)
             {
                 lowProfit++;
@@ -216,7 +226,8 @@ public static class PortfolioBuilder
                 byType[c.TypeId] = c;
         }
 
-        rejected = new PortfolioRejected(noMargin, lowHours, lowVolume, lowProfit, excluded, dedupDropped);
+        rejected = new PortfolioRejected(
+            noMargin, lowHours, lowVolume, lowProfit, highCompetitors, excluded, dedupDropped);
         var candidates = byType.Values
             .Select(c => new OptCand
             {
