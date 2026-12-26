@@ -253,6 +253,9 @@ public sealed class CollectorService : BackgroundService
             var count = await _db.InsertSnapshotAsync(taken, boardRows, locationRows, ct);
             var keepDays = (await _db.GetSettingsAsync(ct)).KeepDays;
             await _db.PurgeAsync(keepDays, shrink: false, ct);
+            var thinned = await _db.ThinSnapshotsAsync(ct);
+            if (thinned > 0)
+                _log.LogInformation("Старые снимки прорежены: {Count}", thinned);
             _log.LogInformation(
                 "Снимок {At}: доска {Board}, локаций {Loc}, строк развоза {Haul}",
                 taken, count, meta.Count, locationRows.Count);

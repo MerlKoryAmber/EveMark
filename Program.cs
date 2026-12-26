@@ -27,9 +27,19 @@ internal static class Program
 
         // Уже запущена (автозапуск): второй экземпляр упёрся бы в занятый порт — просто открыть страницу.
         using var single = new Mutex(true, "MK-Jitawatch-8741", out var first);
+        var thin = args.Contains("--thin", StringComparer.OrdinalIgnoreCase);
         if (!first)
         {
-            TrayContext.OpenPanel();
+            if (thin)
+                Console.WriteLine("Программа запущена. Закройте её через трей и повторите.");
+            else
+                TrayContext.OpenPanel();
+            return;
+        }
+
+        if (thin)
+        {
+            ThinAsync().GetAwaiter().GetResult();
             return;
         }
 
@@ -582,6 +592,25 @@ internal static class Program
         Application.Run(new TrayContext(app));
         app.StopAsync().GetAwaiter().GetResult();
         server.Wait(TimeSpan.FromSeconds(8));
+    }
+
+    /// <summary>--thin: проредить старые снимки и ужать файл. Стол при этом выключен.</summary>
+    private static async Task ThinAsync()
+    {
+        var path = Path.Combine(Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory, "data", "jita.db");
+        if (!File.Exists(path))
+        {
+            Console.WriteLine("Базы рядом с программой нет: " + path);
+            return;
+        }
+
+        var db = new MarketDb(path);
+        await db.InitAsync();
+        var before = new FileInfo(path).Length;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Console.WriteLine($"Удалено снимков: {await db.ThinSnapshotsAsync()}, {watch.Elapsed.TotalSeconds:0} с");
+        await db.CompactAsync();
+        Console.WriteLine($"Файл: {before / 1048576} -> {new FileInfo(path).Length / 1048576} МБ, {watch.Elapsed.TotalSeconds:0} с");
     }
 
     private sealed record AutostartRequest(bool On);

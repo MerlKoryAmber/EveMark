@@ -123,6 +123,16 @@ public static class AuditSelfTest
         Check("auto-rank", AutoWatch.Rank([1, 2, 3, 4], [3, 9, 8, 7], 5).SequenceEqual([1, 2, 3, 9, 8]),
             string.Join(',', AutoWatch.Rank([1, 2, 3, 4], [3, 9, 8, 7], 5)));
 
+        // Прореживание: свежие целиком, старые — первый в каждой четверти суток.
+        {
+            var now = new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc);
+            var old = new DateTime(2026, 1, 10, 0, 0, 0, DateTimeKind.Utc);
+            var snaps = Enumerable.Range(0, 24).Select(h => ((long)h, old.AddHours(h).AddMinutes(5)))
+                .Concat(Enumerable.Range(0, 24).Select(h => (100L + h, now.AddDays(-13).AddHours(h)))).ToList();
+            var extra = SnapshotThinning.Extra(snaps, now);
+            Check("thin", extra.Count == 20 && extra.All(id => id < 24) && !extra.Intersect([0L, 6, 12, 18]).Any(), string.Join(',', extra));
+        }
+
         // Выпуск истории: до 11:15 UTC — вчерашний; старая метка того же дня считается устаревшей.
         var early = HistoryClock.Edition(new DateTime(2026, 1, 5, 11, 14, 0, DateTimeKind.Utc));
         var late = HistoryClock.Edition(new DateTime(2026, 1, 5, 11, 15, 0, DateTimeKind.Utc));
