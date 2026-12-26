@@ -7,7 +7,7 @@
 ## Статус
 Локальный стол работает (после 0.2.2: слежение 5 мин, медиана 7д, доля захвата, станционные fills). Ордера только читаются. Приёмку ставит человек.
 
-Хвост: история ESI для type 62593 отвечает 400, тип не помечается `no_trade`, запрос повторяется.
+История ESI: 404 и 400 с текстом `not tradable` — пустая история, на The Forge тип уходит в `no_trade`. Другой 400 — ошибка, данные не трогаем. 420 — ждём `X-Esi-Error-Limit-Reset`, до 6 попыток.
 
 ## Корень
 | Путь | Роль |
@@ -53,6 +53,8 @@
 - Таблица не шире окна. Предмет стоит на месте, остальные столбцы едут по нижней полосе.
 - Деньги в UI целыми ISK. Объёмы, часы и проценты — как есть. В полях от/до у денег и объёмов те же группы разрядов, что в столбце. Процент в фильтре как на экране: 5 = 5%. Фильтр от/до, пустая граница не режет. Страница 200.
 - Перестановок: сколько раз можно опустить продажу, пока кончится маржа с единицы. Формула EVE при Advanced Broker Relations 0: 50% × брокерская × цена продажи. Рост цены и минимум 100 ISK за приказ в это число не входят.
+- Сдвигов в сутки (MovesPerDay): смены лучшей цены за последние 48 наблюдавшихся часов, пары снимков с разрывом > 90 мин не считаются; пар нет — берётся `pf_max_relists_day`. Плата за перестановку — с остатка ордера; для партии q за сутки: 50% × брокерская × (buy × перест. buy + sell × перест. sell) × q/2 (остаток тает, в среднем половина). Перестановок не больше `pf_max_relists_day` (12).
+- «Нетто» (Дёргают): маржа со штуки минус перестановки за сутки в buy и сутки в sell, тот же предел.
 - На лучшей покупке и на лучшей продаже — штуки ровно по лучшей цене. Полоса 1% остаётся в «На покупке» и «На продаже». В старом снимке, где этого ещё не считали, стоит прочерк.
 - Капитал = покупка × меньшая из двух полос 1%. Дней = этот объём / вчерашний объём The Forge. В день = оценка за сутки / капитал.
 
@@ -72,7 +74,7 @@
 Шарик трея только когда есть Крик. У заголовков столбцов в сигнале подсказка при наведении, простым языком. Ссылка на предмет: `https://evetycoon.com/market/{typeId}`, карточка EveTycoon.
 
 ## Что не грузится
-`reject.reason`: `cosmetic`, `special_edition`, `blueprint` (галочки в Настройках, по умолчанию все вкл.), `no_trade` (история без сделок). Старые скины могут лежать как `skin`. `Unreject` снимает только `no_trade`. Сохранение настроек пересобирает name-фильтры.
+`reject.reason`: `cosmetic`, `special_edition`, `blueprint` (галочки в Настройках, по умолчанию все вкл.), `no_trade` (история без сделок). Старые скины могут лежать как `skin`. `Unreject` снимает только `no_trade`. Тип без сделок, попавший под отсев по имени, хранится как `cosmetic|no_trade` и т.п.: снимут галку — вернётся `no_trade`. Сохранение настроек пересобирает name-фильтры.
 
 - `IsCosmetic`: ` SKIN`; Men's/Women's; Apparel; Camo…; слова Jacket, Boots, Suit…
 - `IsSpecialEdition` (категория ESI 63): `Special Edition`; `Tournament Card`; префикс `NEO YC`; датированный `YC1xx.` (не строка «Special Edition Assets» в имени — её у типов нет)
@@ -82,8 +84,8 @@
 SQLite WAL. Деньги в TEXT. Таблицы: `snapshot`, `quote`, `type_name`, `daily_history`, `history_sync`, `setting`, `reject`, `status`, `location_*`, `watchlist`, `watch_order`, `watch_fill`, `price_mover`, `esi_etag`. Срок хранения 1–400 дней, по умолчанию 120 (`setting.keep_days`). Чистка после снимка без VACUUM. Сохранение настроек чистит и делает VACUUM.
 
 ## API
-`GET /api/status`, `GET|POST /api/settings`, `POST /api/collect`, `GET /api/recommendations`, `GET /api/signals`, `GET /api/haul`, `GET /api/haul/trips`, `GET /api/haul/trip`, `GET|POST /api/haul/settings`, `POST /api/haul/pack` (старый рюкзак), `GET /api/portfolio`, `GET /api/type/{id}/probe` (карточка: вердикт; `quotes` покупка/продажа Jita по дням; `history` ESI; `station_days` buy/sell при слежении), `GET /api/contracts`, `GET|POST /api/notes`, `GET /api/backtest/shout`, `POST /api/refine`, `GET /api/refine/ores`, `GET|POST|DELETE /api/watch`, `POST /api/watch/batch`, `POST /api/watch/poll`.
+`GET /api/status`, `GET|POST /api/settings`, `POST /api/collect`, `GET /api/recommendations`, `GET /api/signals`, `GET /api/haul`, `GET /api/haul/trips`, `GET /api/haul/trip`, `GET|POST /api/haul/settings`, `POST /api/haul/pack` (старый рюкзак), `GET /api/portfolio`, `GET /api/portfolio/excluded` (id и имена), `GET /api/type/{id}/probe` (карточка: вердикт; `quotes` покупка/продажа Jita по дням; `history` ESI; `station_days` buy/sell при слежении), `GET /api/contracts`, `GET|POST /api/notes`, `GET /api/backtest/shout`, `POST /api/refine`, `GET /api/refine/ores`, `GET|POST|DELETE /api/watch`, `POST /api/watch/batch`, `POST /api/watch/poll`.
 Файлы: `Portfolio.cs`, `HaulTrip.cs`, `HaulPro.cs`, `Anomaly.cs`, `Refine.cs`, `MarketDb.Extra.cs`, `MarketDb.HaulTrip.cs`.
-Портфель (ТЗ): кандидаты с доски закупа; оптимизатор лагранж+trim; `pf_*` (в т.ч. `pf_min_volume_day`=10 — медиана объёма/сутки; `pf_max_competitors`=0 — без лимита, иначе отсев по max ордеров в полосе 1% как столбец «Конкурентов»); `--test-portfolio`.
+Портфель (ТЗ): кандидаты с доски закупа; оптимизатор лагранж+trim; `pf_*` (в т.ч. `pf_min_volume_day`=10 — медиана объёма/сутки; `pf_max_competitors`=0 — без лимита, иначе отсев; `pf_max_relists_day`=12). Конкуренты — то же число, что на закупе (`price_mover` за 6 ч, иначе полоса 1%), доля = 1/(конкуренты+1), не выше `pf_max_market_share`. Конкуренты и станционный объём — только по хабам выбранного источника. `--test-portfolio`, правки аудита — `--test-audit` (`AuditSelfTest.cs`).
 Развоз «Рейс» (ТЗ `HAULING_SPEC`): подвкладка рядом с доской; `hl_*`; лоты instant/list/best из `location_quote` (полного стакана нет); глубина = touch; `best_sell_issued`/`best_buy_issued`. List: sell_post = min(ask−tick, max avg истории `hl_list_hist_days`=14, мин. best_sell хабов кроме A и B); ask старше `hl_list_max_ask_age_days`=7 — ask не якорь, остаётся min(история, те же соседи); V_B≥10, ≥3 sell, вилка≤2×, sell≤2×ask; `days_to_sell`≤горизонт; skip reject; жадный §5.2; `--test-haul`. UI: «Возраст ask», поля возраста/истории в «прочее»; меню столбцов доски не трогает рейс.
 Навигация: Закуп · Сигнал · Портфель · Развоз · Слежение · Ещё · Настройки. Последняя вкладка (и подвкладка Рейс) — в `localStorage` / hash, F5 не сбрасывает в Закуп.

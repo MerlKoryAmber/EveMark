@@ -19,6 +19,12 @@ internal static class Program
             return;
         }
 
+        if (args.Any(a => string.Equals(a, "--test-audit", StringComparison.OrdinalIgnoreCase)))
+        {
+            Console.WriteLine(AuditSelfTest.RunAsync().GetAwaiter().GetResult());
+            return;
+        }
+
         ApplicationConfiguration.Initialize();
         var home = Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
         var dbPath = Path.Combine(home, "data", "jita.db");
@@ -209,6 +215,7 @@ internal static class Program
             await db.SavePortfolioSettingsAsync(body, ct);
             return Results.Ok(await db.GetPortfolioSettingsAsync(ct));
         });
+        app.MapGet("/api/portfolio/excluded", (MarketDb db, CancellationToken ct) => db.ListPortfolioExcludedAsync(ct));
         app.MapPost("/api/portfolio/exclude", async (PortfolioExcludeRequest body, MarketDb db, CancellationToken ct) =>
         {
             if (body.TypeId <= 0)

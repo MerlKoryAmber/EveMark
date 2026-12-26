@@ -96,8 +96,18 @@ public static class FeeMath
         + 16 * Math.Clamp(wholesale, 0, 5)
         + 32 * Math.Clamp(tycoon, 0, 5);
 
-    public static decimal RelistFeePerMove(decimal sell, decimal brokerFee) =>
-        RelistRate(brokerFee) * sell;
+    /// <summary>Плата за одну перестановку в пересчёте на одну штуку остатка ордера.</summary>
+    public static decimal RelistFeePerMove(decimal price, decimal brokerFee) =>
+        RelistRate(brokerFee) * price;
+
+    /// <summary>
+    /// Перестановки партии за сутки, на одну штуку партии. Плата берётся со всего остатка ордера;
+    /// остаток тает от партии до нуля, в среднем это половина партии.
+    /// </summary>
+    public static decimal RelistCostPerUnitDay(
+        decimal buy, decimal sell, decimal brokerFee, decimal buyRelistsDay, decimal sellRelistsDay) =>
+        (RelistFeePerMove(buy, brokerFee) * buyRelistsDay
+            + RelistFeePerMove(sell, brokerFee) * sellRelistsDay) / 2m;
 
     /// <summary>Шаг цены EVE при 4 значащих цифрах.</summary>
     public static decimal PriceTick(decimal price)
@@ -108,7 +118,10 @@ public static class FeeMath
         return (decimal)Math.Pow(10, exp);
     }
 
-    /// <summary>Чистая маржа с учётом типичных перестановок в день.</summary>
-    public static decimal NetMarginAfterRelists(decimal margin, decimal sell, decimal brokerFee, int movesPerDay) =>
-        margin - RelistFeePerMove(sell, brokerFee) * Math.Max(0, movesPerDay);
+    /// <summary>Маржа со штуки, которая простояла сутки в buy и сутки в sell и переставлялась вслед за ценой.</summary>
+    public static decimal NetMarginAfterRelists(
+        decimal margin, decimal buy, decimal sell, decimal brokerFee, decimal buyRelistsDay, decimal sellRelistsDay) =>
+        margin
+        - RelistFeePerMove(buy, brokerFee) * Math.Max(0, buyRelistsDay)
+        - RelistFeePerMove(sell, brokerFee) * Math.Max(0, sellRelistsDay);
 }

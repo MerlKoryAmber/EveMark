@@ -56,6 +56,9 @@ public sealed record BoardRow
     public string Thin { get; init; } = "";
     public int BuyMoves { get; init; }
     public int SellMoves { get; init; }
+    /// <summary>Сдвигов лучшей цены в сутки за последние 48 наблюдавшихся часов, не больше одного на снимок. null — нет пар снимков.</summary>
+    public decimal? BuyMovesDay { get; init; }
+    public decimal? SellMovesDay { get; init; }
     public decimal? MarginThen { get; init; }
 }
 
@@ -794,14 +797,17 @@ public sealed partial class MarketDb
         }, ct);
     }
 
+    private const string NoTradeMark = "|no_trade";
+
     public async Task<int> RejectNamedAsync(Func<string, bool> match, string reason, string todayUtc, CancellationToken ct = default)
     {
-        var ids = await WithAsync(async conn =>
+        var (ids, idle) = await WithAsync(async conn =>
         {
             var list = new List<int>();
+            var noTrade = new List<int>();
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                SELECT n.type_id, n.name
+                SELECT n.type_id, n.name, r.reason
                 FROM type_name n
                 LEFT JOIN reject r ON r.type_id = n.type_id
                 WHERE r.reason IS NULL OR r.reason = 'no_trade'
@@ -811,13 +817,15 @@ public sealed partial class MarketDb
             {
                 var name = reader.GetString(1);
                 if (match(name))
-                    list.Add(Convert.ToInt32(reader.GetValue(0), CultureInfo.InvariantCulture));
+                    (reader.IsDBNull(2) ? list : noTrade).Add(ReadInt(reader, 0));
             }
 
-            return list;
+            return (list, noTrade);
         }, ct);
         await RejectAsync(ids, reason, todayUtc, ct);
-        return ids.Count;
+        // «без сделок» не теряем: снимут галку отсева по имени — вернётся no_trade
+        await RejectAsync(idle, reason + NoTradeMark, todayUtc, ct);
+        return ids.Count + idle.Count;
     }
 
     public Task UnrejectAsync(int typeId, CancellationToken ct = default) =>
@@ -828,6 +836,7 @@ public sealed partial class MarketDb
         {
             foreach (var reason in reasons)
             {
+                await ExecAsync(conn, "UPDATE reject SET reason = 'no_trade' WHERE reason = $r", ("$r", reason + NoTradeMark));
                 await ExecAsync(conn, "DELETE FROM reject WHERE reason = $r", ("$r", reason));
             }
         }, ct);
@@ -1056,12 +1065,13 @@ public sealed partial class MarketDb
             await ApplySignalAverageAsync(conn, candidates, ct);
             if (section is "churn" or "shout")
             {
+                var maxRelists = Math.Max(0, ParseInt(await ReadSettingMapAsync(conn), "pf_max_relists_day", 12));
                 foreach (var row in candidates)
                 {
-                    var moves = Math.Max(row.BuyMoves, row.SellMoves);
                     row.NetMarginIsk = FeeMath.NetMarginAfterRelists(
-                        row.MarginIsk, row.BestSell, load.Fees.BrokerFee, moves);
-                    row.Anomaly = Anomaly.IsSuspicious(row, null);
+                        row.MarginIsk, row.BestBuy, row.BestSell, load.Fees.BrokerFee,
+                        Math.Min(row.BuyMovesDay ?? maxRelists, maxRelists), Math.Min(row.SellMovesDay ?? maxRelists, maxRelists));
+                    row.Anomaly = Anomaly.IsSuspicious(row, load.Bars.GetValueOrDefault(row.TypeId));
                 }
             }
 
@@ -1072,6 +1082,8 @@ public sealed partial class MarketDb
             var descending = !string.Equals(dir, "asc", StringComparison.OrdinalIgnoreCase);
             filtered.Sort((a, b) =>
             {
+                if (section == "shout" && a.Anomaly != b.Anomaly)
+                    return a.Anomaly ? 1 : -1;
                 var empty = NullsLast(a, b, sortKey);
                 if (empty != 0)
                     return empty;
@@ -1424,7 +1436,7 @@ public sealed partial class MarketDb
         latest.CommandText = "SELECT id, taken_at FROM snapshot ORDER BY taken_at DESC LIMIT 1";
         await using var latestReader = await latest.ExecuteReaderAsync(ct);
         if (!await latestReader.ReadAsync(ct))
-            return new RankedLoad(fees, null, 0, snapshots, []);
+            return new RankedLoad(fees, null, 0, snapshots, [], []);
 
         var snapshotId = latestReader.GetInt64(0);
         var takenAt = latestReader.GetString(1);
@@ -1491,9 +1503,14 @@ public sealed partial class MarketDb
             fcmd.CommandText = """
                 SELECT type_id, is_buy, SUM(volume)
                 FROM watch_fill WHERE filled_at >= $since
+                  AND location_id IN (
+                      SELECT location_id FROM location_meta
+                      WHERE (hub = 'jita' AND $jita) OR (hub = 'perimeter' AND $perimeter))
                 GROUP BY type_id, is_buy
                 """;
             fcmd.Parameters.AddWithValue("$since", sinceFill);
+            fcmd.Parameters.AddWithValue("$jita", sources.Jita ? 1 : 0);
+            fcmd.Parameters.AddWithValue("$perimeter", sources.Perimeter ? 1 : 0);
             await using var fr = await fcmd.ExecuteReaderAsync(ct);
             while (await fr.ReadAsync(ct))
             {
@@ -1513,9 +1530,14 @@ public sealed partial class MarketDb
                 SELECT type_id, COUNT(DISTINCT order_id)
                 FROM price_mover
                 WHERE seen_at >= $since AND order_id > 0
+                  AND location_id IN (
+                      SELECT location_id FROM location_meta
+                      WHERE (hub = 'jita' AND $jita) OR (hub = 'perimeter' AND $perimeter))
                 GROUP BY type_id
                 """;
             ccmd.Parameters.AddWithValue("$since", sinceMove);
+            ccmd.Parameters.AddWithValue("$jita", sources.Jita ? 1 : 0);
+            ccmd.Parameters.AddWithValue("$perimeter", sources.Perimeter ? 1 : 0);
             await using var cr = await ccmd.ExecuteReaderAsync(ct);
             while (await cr.ReadAsync(ct))
                 competitors[ReadInt(cr, 0)] = ReadInt(cr, 1);
@@ -1592,7 +1614,7 @@ public sealed partial class MarketDb
             });
         }
 
-        return new RankedLoad(fees, takenAt, raw.Count, snapshots, ranked);
+        return new RankedLoad(fees, takenAt, raw.Count, snapshots, ranked, histWindows);
     }
 
     private static long? MedianLong(List<long> values)
@@ -1738,7 +1760,9 @@ public sealed partial class MarketDb
             new(typeId, name, BestBuy, BestSell, BuyVolume, SellVolume, BuyOrders, SellOrders, BuyTouch, SellTouch);
     }
 
-    private sealed record RankedLoad(FeeSettings Fees, string? TakenAt, int Tracked, int Snapshots, List<BoardRow> Rows);
+    private sealed record RankedLoad(
+        FeeSettings Fees, string? TakenAt, int Tracked, int Snapshots, List<BoardRow> Rows,
+        Dictionary<int, List<(string Day, long Vol, decimal Avg)>> Bars);
 
     private static async Task FillHoursAsync(
         SqliteConnection conn, List<BoardRow> rows, FeeSettings fees, CancellationToken ct, bool rollingSignal = false)
@@ -1795,12 +1819,16 @@ public sealed partial class MarketDb
             var points = series.GetValueOrDefault(row.TypeId);
             // Дёргают/сжатие: только плотная серия ≤90 мин — скользящее окно не меняет.
             var (buyMoves, sellMoves) = Moves(points);
+            var (buyMovesDay, sellMovesDay) = MovesPerDay(
+                points?.Select(x => (x.Time, x.Buy, x.Sell)).ToList() ?? []);
             rows[i] = row with
             {
                 Hours = rollingSignal ? StreakRolling(points, fees) : Streak(points, fees),
                 Thin = ThinSide(row.BuyVolume, row.SellVolume),
                 BuyMoves = buyMoves,
                 SellMoves = sellMoves,
+                BuyMovesDay = buyMovesDay,
+                SellMovesDay = sellMovesDay,
                 MarginThen = MarginBeforeDrop(points, fees)
             };
         }
@@ -2347,6 +2375,32 @@ public sealed partial class MarketDb
         }
 
         return (buy, sell);
+    }
+
+    /// <summary>
+    /// Сдвигов лучшей цены в сутки. Точки от новой к старой; пары с разрывом больше 90 минут
+    /// (ПК был выключен) не входят ни в счёт, ни во время. Берём последние 48 наблюдавшихся часов:
+    /// после долгого простоя окно «48 ч от сейчас» пусто, и перестановки выглядели бы бесплатными.
+    /// </summary>
+    internal static (decimal? Buy, decimal? Sell) MovesPerDay(
+        IReadOnlyList<(DateTime Time, decimal Buy, decimal Sell)> points)
+    {
+        var buy = 0;
+        var sell = 0;
+        var hours = 0m;
+        for (var i = 1; i < points.Count && hours < (decimal)SignalRule.Lookback.TotalHours; i++)
+        {
+            var gap = points[i - 1].Time - points[i].Time;
+            if (gap > TimeSpan.FromMinutes(90))
+                continue;
+            hours += (decimal)gap.TotalHours;
+            if (points[i].Buy != points[i - 1].Buy)
+                buy++;
+            if (points[i].Sell != points[i - 1].Sell)
+                sell++;
+        }
+
+        return hours <= 0 ? (null, null) : (buy / hours * 24m, sell / hours * 24m);
     }
 
     private static decimal? MarginBeforeDrop(List<Point>? points, FeeSettings fees)

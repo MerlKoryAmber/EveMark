@@ -18,7 +18,7 @@ public sealed record PortfolioSettings(
     long MinProfitDay = 1_000_000,
     int MinHours = 6,
     long MinVolumeDay = 10,
-    /// <summary>Макс. конкурентов (как в столбце портфеля). 0 — без лимита.</summary>
+    /// <summary>Макс. конкурентов (как «Конкур.» на закупе). 0 — без лимита.</summary>
     int MaxCompetitors = 0,
     int MaxRelistsDay = 12,
     bool SourceJita = true,
@@ -66,7 +66,13 @@ public sealed record PortfolioCandidate(
     decimal Share,
     int Competitors,
     decimal RelistsDay,
-    decimal RelistCostDay);
+    decimal RelistCostDay,
+    decimal RelistCostUnitDay,
+    decimal HorizonDays)
+{
+    /// <summary>Прибыль/сутки для партии q: и маржа, и перестановки считаются от этой партии.</summary>
+    public decimal ProfitDay(long q) => Margin * Math.Min(UnitsDay, q / HorizonDays) - RelistCostUnitDay * q;
+}
 
 public sealed record PortfolioRow(
     [property: JsonPropertyName("type_id")] int TypeId,
@@ -243,7 +249,7 @@ public static class PortfolioBuilder
         var picked = Optimize(candidates, capital, slots, settings.MinProfitDay);
         var rows = picked
             .Where(p => p.Source is not null)
-            .Select(p => ToRow(p, settings.HorizonDays))
+            .Select(ToRow)
             .OrderByDescending(r => r.ProfitDay)
             .ThenBy(r => r.TypeId)
             .ToList();
@@ -276,7 +282,8 @@ public static class PortfolioBuilder
         var b = row.BestBuy;
         var s = row.BestSell;
         var m = row.MarginIsk;
-        var competitors = Math.Max(1, Math.Max(row.BuyOrders, row.SellOrders));
+        // то же число, что «Конкур.» на закупе: двигавшие цену за 6 ч (слежение), иначе ордера в полосе 1%
+        var competitors = Math.Max(1, row.Competitors);
         var share = Math.Min(1m / (competitors + 1), Math.Clamp(settings.MaxMarketShare, 0, 1));
         var u = volumeDay * share;
         var horizon = settings.HorizonDays <= 0 ? 2m : settings.HorizonDays;
@@ -290,23 +297,21 @@ public static class PortfolioBuilder
         if (capCap > 0)
             capMax = Math.Min(capMax, capCap);
         qMax = b > 0 ? (long)Math.Floor(capMax / b) : 0;
-        if (qMax < 1 || capMax <= 0)
+        if (qMax < 1)
             return null;
+        capMax = qMax * b;
 
-        var uEff = Math.Min(u, qMax / horizon);
-        var window = Math.Max(1, Math.Max(row.Hours, Math.Max(row.BuyMoves, row.SellMoves)));
-        var shiftsPerHour = Math.Max(row.BuyMoves, row.SellMoves) / (decimal)window;
-        var relistsDay = Math.Min(shiftsPerHour * 24m, settings.MaxRelistsDay);
-        var relistCost = relistsDay * (
-            FeeMath.RelistFeePerMove(b, brokerFee) + FeeMath.RelistFeePerMove(s, brokerFee));
-        var profitMax = m * uEff - relistCost;
-        if (profitMax <= 0)
-            return null;
-
-        return new PortfolioCandidate(
+        // нет данных о сдвигах — считаем по максимуму, а не бесплатно
+        var buyRelists = Math.Min(row.BuyMovesDay ?? settings.MaxRelistsDay, settings.MaxRelistsDay);
+        var sellRelists = Math.Min(row.SellMovesDay ?? settings.MaxRelistsDay, settings.MaxRelistsDay);
+        var unitCost = FeeMath.RelistCostPerUnitDay(b, s, brokerFee, buyRelists, sellRelists);
+        var cand = new PortfolioCandidate(
             row.TypeId, row.Name, location, b, s, m, row.MarginFrac, volumeDay, row.Hours,
             row.BuyOrders, row.SellOrders, row.BuyMoves, row.SellMoves,
-            capMax, profitMax, profitMax / capMax, qMax, u, share, competitors, relistsDay, relistCost);
+            capMax, 0, 0, qMax, u, share, competitors,
+            Math.Max(buyRelists, sellRelists), unitCost * qMax, unitCost, horizon);
+        var profitMax = cand.ProfitDay(qMax);
+        return profitMax <= 0 ? null : cand with { ProfitMax = profitMax, Rate = profitMax / capMax };
     }
 
     public static List<OptCand> Optimize(
@@ -432,23 +437,13 @@ public static class PortfolioBuilder
     {
         if (c.CapMax <= 0 || cap <= 0)
             return 0;
-        // прибыль линейна по капиталу (как в тестах §9); у реального кандидата
-        // relist_cost уже вычтен из ProfitMax при полном объёме — при частичном
-        // масштабируем только маржевую часть пропорционально, cost полный в Source.
+        // прибыль линейна по капиталу (как в тестах §9); у реального кандидата — по целым штукам
         if (c.Source is null)
             return c.ProfitMax * (cap / c.CapMax);
 
         var src = c.Source;
         var q = src.Buy > 0 ? (long)Math.Floor(cap / src.Buy) : 0;
-        if (q < 1)
-            return 0;
-        var horizon = src.QtyMax > 0 && src.UnitsDay > 0
-            ? src.QtyMax / src.UnitsDay
-            : 2m;
-        if (horizon <= 0)
-            horizon = 2m;
-        var uEff = Math.Min(src.UnitsDay, q / horizon);
-        return src.Margin * uEff - src.RelistCostDay;
+        return q < 1 ? 0 : src.ProfitDay(q);
     }
 
     private static OptCand Clone(OptCand c) => new()
@@ -460,22 +455,22 @@ public static class PortfolioBuilder
         Source = c.Source
     };
 
-    private static PortfolioRow ToRow(OptCand p, decimal horizonDays)
+    private static PortfolioRow ToRow(OptCand p)
     {
         var s = p.Source!;
         var cap = p.Cap > 0 ? p.Cap : p.CapMax;
         var q = s.Buy > 0 ? (long)Math.Floor(cap / s.Buy) : 0;
-        var h = horizonDays <= 0 ? 2m : horizonDays;
-        var unitsDay = Math.Min(s.UnitsDay, q / h);
-        var profit = s.Margin * unitsDay - s.RelistCostDay;
-        var partial = cap + 0.0001m < s.CapMax;
+        cap = q * s.Buy;
+        var unitsDay = Math.Min(s.UnitsDay, q / s.HorizonDays);
+        var profit = s.ProfitDay(q);
+        var partial = q < s.QtyMax;
         var tickBuy = FeeMath.PriceTick(s.Buy);
         var tickSell = FeeMath.PriceTick(s.Sell);
         return new PortfolioRow(
             s.TypeId, s.Name, s.Location, s.Buy, s.Sell,
             s.Buy + tickBuy, Math.Max(0, s.Sell - tickSell),
             s.Margin, s.MarginFrac * 100m, q, cap, s.VolumeDay, s.Competitors,
-            s.Share * 100m, unitsDay, s.RelistsDay, s.RelistCostDay, profit,
+            s.Share * 100m, unitsDay, s.RelistsDay, s.RelistCostUnitDay * q, profit,
             cap > 0 ? profit / cap * 100m : 0,
             unitsDay > 0 ? q / unitsDay : 0,
             s.Hours, partial);
@@ -545,6 +540,6 @@ public static class PortfolioSelfTest
         var s = new PortfolioSettings(SlotsMode: "skills", SkillTrade: 0, SkillRetail: 0, SkillWholesale: 0, SkillTycoon: 0,SlotsUsed: 10);
         Check("slotsUsed", s.FreeSlots == 0, s.FreeSlots.ToString());
 
-        return fails.Count == 0 ? "OK " + 7 : "FAIL\n" + string.Join("\n", fails);
+        return fails.Count == 0 ? "OK 8" : "FAIL\n" + string.Join("\n", fails);
     }
 }

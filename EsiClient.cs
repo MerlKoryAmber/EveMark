@@ -420,18 +420,39 @@ public sealed class EsiClient
     {
         var url =
             $"https://esi.evetech.net/latest/markets/{regionId}/history/?datasource=tranquility&type_id={typeId.ToString(CultureInfo.InvariantCulture)}";
-        using var resp = await _http.GetAsync(url, ct);
-        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
-            return [];
-        if ((int)resp.StatusCode is 420 or 429 or 502 or 503 or 504)
+        for (var attempt = 1; ; attempt++)
         {
-            using var retried = await SendAsync(url, ct);
-            return await retried.Content.ReadFromJsonAsync<List<HistoryBar>>(cancellationToken: ct) ?? [];
-        }
+            using var resp = await _http.GetAsync(url, ct);
+            if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
+                return [];
+            // Только этот текст: любой другой 400 — сбой, а пустая история помечает тип no_trade и чистит его данные.
+            if (resp.StatusCode == System.Net.HttpStatusCode.BadRequest
+                && (await resp.Content.ReadAsStringAsync(ct)).Contains("not tradable", StringComparison.OrdinalIgnoreCase))
+                return [];
+            if ((int)resp.StatusCode is 420 or 429 or 502 or 503 or 504 && attempt < 6)
+            {
+                var wait = RetryWait(resp, attempt);
+                _log.LogWarning("ESI {Status}, история, пауза {Seconds} с", (int)resp.StatusCode, wait.TotalSeconds);
+                await Task.Delay(wait, ct);
+                continue;
+            }
 
-        resp.EnsureSuccessStatusCode();
-        await PauseIfNeededAsync(resp, ct);
-        return await resp.Content.ReadFromJsonAsync<List<HistoryBar>>(cancellationToken: ct) ?? [];
+            resp.EnsureSuccessStatusCode();
+            await PauseIfNeededAsync(resp, ct);
+            return await resp.Content.ReadFromJsonAsync<List<HistoryBar>>(cancellationToken: ct) ?? [];
+        }
+    }
+
+    /// <summary>420 — исчерпан лимит ошибок: ждать до сброса окна, иначе повтор бьётся в ту же стену.</summary>
+    private static TimeSpan RetryWait(HttpResponseMessage resp, int attempt)
+    {
+        if (resp.Headers.RetryAfter?.Delta is TimeSpan after)
+            return after;
+        if ((int)resp.StatusCode == 420
+            && resp.Headers.TryGetValues("X-Esi-Error-Limit-Reset", out var values)
+            && int.TryParse(values.FirstOrDefault(), out var reset))
+            return TimeSpan.FromSeconds(Math.Clamp(reset + 1, 1, 61));
+        return TimeSpan.FromSeconds(2 * attempt);
     }
 
     private Task<HttpResponseMessage> PostNamesAsync(IReadOnlyList<int> typeIds, CancellationToken ct) =>

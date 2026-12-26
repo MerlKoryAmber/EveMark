@@ -17,9 +17,9 @@ public static class Anomaly
                     return true;
             }
 
-            var vols = hist30.Select(h => (double)h.Vol).ToList();
-            var vMean = vols.Average();
-            if (vMean > 0 && row.DailyVolume is long dv && dv > vMean * 4)
+            // всплеск: последний полный день против среднего по предыдущим (DailyVolume — медиана, всплеска не видит)
+            var vMean = hist30.Take(hist30.Count - 1).Average(h => (double)h.Vol);
+            if (vMean > 0 && hist30[^1].Vol > vMean * 4)
                 return true;
         }
 

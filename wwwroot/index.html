@@ -457,6 +457,7 @@
       color: var(--ir-text);
       cursor: pointer;
     }
+    .field[hidden] { display: none !important; }
     .field { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem; color: var(--ir-text-muted); min-width: 0; }
     .field input, .field select {
       width: 100%;
@@ -999,8 +1000,11 @@
               <label class="field" title="Медиана объёма/сутки (как на закупе). Ниже порога не брать.">Мин. объём/сут
                 <input id="pf-min-volume" class="isk-input" data-g="1" type="text" inputmode="numeric" value="10">
               </label>
-              <label class="field" title="Как столбец «Конкурентов» (max ордеров в полосе 1%). Выше порога не брать. 0 — без лимита.">Макс. конкурентов
+              <label class="field" title="Как столбец «Конкурентов». Выше порога не брать. 0 — без лимита.">Макс. конкурентов
                 <input id="pf-max-competitors" type="number" min="0" step="1" value="0">
+              </label>
+              <label class="field" title="Сколько раз в сутки вы готовы переставлять каждый из двух ордеров. Плата берётся со всего остатка, поэтому число сильно меняет прибыль.">Макс. перест./сут
+                <input id="pf-max-relists" type="number" min="0" max="288" step="1" value="12">
               </label>
             </div>
             <div class="fields-check" style="margin-top:8px">
@@ -1010,6 +1014,7 @@
             <p class="panel-note" id="pf-totals">—</p>
             <p class="form-msg" id="pf-msg"></p>
             <p class="panel-note" id="pf-rejected"></p>
+            <div class="panel-note" id="pf-excluded" hidden></div>
           </div>
           <div class="table-wrap">
             <div class="table-scroll">
@@ -1379,7 +1384,7 @@
       buyMoves: "Сколько последних часов подряд менялась лучшая цена покупки. Чем больше, тем чаще придётся переставлять свой ордер.",
       sellMoves: "Сколько последних часов подряд менялась лучшая цена продажи.",
       marginThen: "Маржа с одной штуки три часа назад, до начала падения. Сравни с текущей маржей.",
-      netMarginIsk: "Маржа с штуки минус типичная плата за перестановки (по числу сдвигов цены).",
+      netMarginIsk: "Маржа со штуки, если она сутки стоит в покупке и сутки в продаже, а вы переставляете ордер за ценой. Предел перестановок — из портфеля.",
       anomaly: "Подозрительная строка: стена стакана или цена далеко от недавней истории. Смотрите осторожнее.",
       relists: "Сколько раз можно опустить продажу, пока маржа не кончится. Advanced Broker Relations 0: плата 50% брокерской от цены продажи. Минимум 100 ISK за приказ в это число не входит.",
       buyVolume: "Объём и ордера в пределах 1% от лучшей цены покупки.",
@@ -1410,10 +1415,10 @@
       qty: "Партия на горизонт (штук).",
       capital: "Штук × цена покупки (полный эскроу, без Margin Trading).",
       volume_day: "Суточный объём (медиана 7д).",
-      competitors: "Ордеров в полосе 1% — большая из сторон.",
+      competitors: "Кто двигал лучшую цену за 6 часов, если тип в слежении. Иначе ордеров в полосе 1%, большая из сторон.",
       share_pct: "Какую часть объёма реально забрать.",
-      relists_day: "Ожидаемые перестановки на сторону в сутки.",
-      profit_day: "Маржа × наши штуки/сутки − стоимость перестановок.",
+      relists_day: "Ожидаемые перестановки на сторону в сутки: сдвиги цены за последние 48 часов наблюдений, не больше вашего максимума. Нет данных — берётся максимум.",
+      profit_day: "Маржа × наши штуки/сутки − плата за перестановки. Плата берётся с остатка ордера, в среднем с половины партии.",
       roi_day_pct: "Прибыль/сутки ÷ капитал, %.",
       turnover_days: "Штук ÷ наши штуки/сутки.",
       act: "Исключить предмет из портфеля.",
@@ -2470,6 +2475,7 @@
         minHours: document.getElementById("pf-min-hours").value || "6",
         minVolumeDay: String(parseIskFlexible(document.getElementById("pf-min-volume").value)),
         maxCompetitors: document.getElementById("pf-max-competitors").value || "0",
+        maxRelistsDay: document.getElementById("pf-max-relists").value || "0",
         jita: document.getElementById("pf-src-jita").checked ? "true" : "false",
         perimeter: document.getElementById("pf-src-perimeter").checked ? "true" : "false"
       });
@@ -2494,6 +2500,7 @@
       document.getElementById("pf-min-hours").value = s.minHours ?? 6;
       document.getElementById("pf-min-volume").value = iskWhole.format(s.minVolumeDay ?? 10);
       document.getElementById("pf-max-competitors").value = s.maxCompetitors ?? 0;
+      document.getElementById("pf-max-relists").value = s.maxRelistsDay ?? 12;
       document.getElementById("pf-src-jita").checked = s.sourceJita !== false;
       document.getElementById("pf-src-perimeter").checked = s.sourcePerimeter !== false;
       pfSlotsModeUi();
@@ -2517,7 +2524,7 @@
         minHours: Number(document.getElementById("pf-min-hours").value) || 0,
         minVolumeDay: parseIskFlexible(document.getElementById("pf-min-volume").value),
         maxCompetitors: Number(document.getElementById("pf-max-competitors").value) || 0,
-        maxRelistsDay: lastPortfolio?.settings?.maxRelistsDay ?? 12,
+        maxRelistsDay: Number(document.getElementById("pf-max-relists").value) || 0,
         sourceJita: document.getElementById("pf-src-jita").checked,
         sourcePerimeter: document.getElementById("pf-src-perimeter").checked
       };
@@ -2663,24 +2670,40 @@
       if (names) navigator.clipboard.writeText(names);
     });
     document.getElementById("portfolio-excluded-btn").addEventListener("click", async () => {
-      const ex = lastPortfolio?.settings?.exclude || [];
-      if (!ex.length) { alert("Список пуст"); return; }
-      const id = Number(prompt("Вернуть typeId из: " + ex.join(", "), String(ex[0])));
-      if (!id) return;
-      await fetch("/api/portfolio/exclude", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ typeId: id, excluded: false })
-      });
-      await loadPortfolio();
+      const box = document.getElementById("pf-excluded");
+      box.hidden = !box.hidden;
+      if (!box.hidden) await renderExcluded();
     });
+    document.getElementById("pf-excluded").addEventListener("click", async event => {
+      const btn = event.target.closest("[data-back]");
+      if (btn) await setExcluded(Number(btn.dataset.back), false);
+    });
+    async function renderExcluded() {
+      const box = document.getElementById("pf-excluded");
+      const list = await fetch("/api/portfolio/excluded").then(r => r.json());
+      box.innerHTML = list.length
+        ? "Исключены из портфеля: " + list.map(x =>
+            `${escapeHtml(x.name)} <button type="button" class="btn btn-secondary" data-back="${x.typeId}">Вернуть</button>`).join(" ")
+        : "Исключённых предметов нет.";
+    }
+    async function setExcluded(typeId, excluded) {
+      const resp = await fetch("/api/portfolio/exclude", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ typeId, excluded })
+      });
+      if (!resp.ok) {
+        const msg = document.getElementById("pf-msg");
+        msg.textContent = "Не сохранилось. Повторите.";
+        msg.className = "form-msg err";
+        return;
+      }
+      await loadPortfolio();
+      if (!document.getElementById("pf-excluded").hidden) await renderExcluded();
+    }
     document.getElementById("pf-body").addEventListener("click", async event => {
       const btn = event.target.closest(".pf-x");
       if (!btn) return;
-      await fetch("/api/portfolio/exclude", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ typeId: Number(btn.dataset.t), excluded: true })
-      });
-      await loadPortfolio();
+      await setExcluded(Number(btn.dataset.t), true);
     });
     fillColMenu(
       document.getElementById("portfolio-cols-menu"),

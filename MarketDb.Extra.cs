@@ -6,6 +6,8 @@ namespace JitaWatch;
 
 public sealed record TypeNote(int TypeId, string Name, string Note, bool Blacklisted);
 
+public sealed record PortfolioExcluded(int TypeId, string Name);
+
 public sealed record ContractDeal(
     int ContractId,
     string Title,
@@ -88,6 +90,23 @@ public sealed partial class MarketDb
                 await UpsertSettingAsync(conn, "pf_exclude",
                     string.Join(",", s.Exclude.Distinct().OrderBy(x => x)));
             }
+        }, ct);
+
+    public Task<IReadOnlyList<PortfolioExcluded>> ListPortfolioExcludedAsync(CancellationToken ct = default) =>
+        WithAsync(async conn =>
+        {
+            var map = await ReadSettingMapAsync(conn);
+            var list = new List<PortfolioExcluded>();
+            foreach (var id in ParseExclude(map.GetValueOrDefault("pf_exclude", "")))
+            {
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = "SELECT name FROM type_name WHERE type_id = $t";
+                cmd.Parameters.AddWithValue("$t", id);
+                list.Add(new PortfolioExcluded(id, await cmd.ExecuteScalarAsync(ct) as string
+                    ?? "#" + id.ToString(CultureInfo.InvariantCulture)));
+            }
+
+            return (IReadOnlyList<PortfolioExcluded>)list;
         }, ct);
 
     public Task SetPortfolioExcludeAsync(int typeId, bool excluded, CancellationToken ct = default) =>
@@ -214,15 +233,17 @@ public sealed partial class MarketDb
             cmd.Parameters.AddWithValue("$s", since);
             var snaps = Convert.ToInt32(await cmd.ExecuteScalarAsync(ct) ?? 0, CultureInfo.InvariantCulture);
             var load = await LoadRankedAsync(conn, BoardSources.Both, ct);
-            var hits = load.Rows.Count(r =>
-                r.MarginFrac >= SignalRule.MinMarginFrac
-                && r.MarginFrac <= SignalRule.MaxMarginFrac
-                && r.DailyVolume >= SignalRule.MinDailyVolume
-                && r.DailyIsk >= SignalRule.MinDailyIsk
-                && r.Hours >= SignalRule.MinHours);
-            var sum = load.Rows
-                .Where(r => r.DailyIsk >= SignalRule.MinDailyIsk && r.Hours >= SignalRule.MinHours)
-                .Sum(r => r.DailyIsk ?? 0);
+            var rows = load.Rows
+                .Where(r => r.MarginFrac >= SignalRule.MinMarginFrac
+                    && r.MarginFrac <= SignalRule.MaxMarginFrac
+                    && r.DailyVolume >= SignalRule.MinDailyVolume
+                    && !IsBlacklisted(conn, r.TypeId))
+                .ToList();
+            await FillHoursAsync(conn, rows, load.Fees, ct, rollingSignal: true);
+            await ApplySignalAverageAsync(conn, rows, ct);
+            rows = rows.Where(r => InSection(r, "shout")).ToList();
+            var hits = rows.Count;
+            var sum = rows.Sum(r => r.DailyIsk ?? 0);
             var notes = new List<string>
             {
                 $"Снимков за период: {snaps.ToString(CultureInfo.InvariantCulture)}",
