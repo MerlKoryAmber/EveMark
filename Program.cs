@@ -25,6 +25,14 @@ internal static class Program
             return;
         }
 
+        // Уже запущена (автозапуск): второй экземпляр упёрся бы в занятый порт — просто открыть страницу.
+        using var single = new Mutex(true, "MK-Jitawatch-8741", out var first);
+        if (!first)
+        {
+            TrayContext.OpenPanel();
+            return;
+        }
+
         ApplicationConfiguration.Initialize();
         var home = Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
         var dbPath = Path.Combine(home, "data", "jita.db");
@@ -101,6 +109,12 @@ internal static class Program
             await collector.ApplyNameFiltersAsync(input, ct);
             await db.PurgeAsync(input.KeepDays, shrink: true, ct);
             return Results.Ok(await db.GetSettingsAsync(ct));
+        });
+        app.MapGet("/api/autostart", () => new { on = Autostart.IsOn() });
+        app.MapPost("/api/autostart", (AutostartRequest body) =>
+        {
+            Autostart.Set(body.On);
+            return new { on = Autostart.IsOn() };
         });
         app.MapPost("/api/collect", async (CollectorService collector) =>
         {
@@ -553,7 +567,8 @@ internal static class Program
                 BoardSources.Parse(jita, perimeter),
                 ct));
 
-        app.Lifetime.ApplicationStarted.Register(TrayContext.OpenPanel);
+        if (!args.Contains(Autostart.Flag, StringComparer.OrdinalIgnoreCase))
+            app.Lifetime.ApplicationStarted.Register(TrayContext.OpenPanel);
 
         var server = Task.Run(async () =>
         {
@@ -566,6 +581,7 @@ internal static class Program
         server.Wait(TimeSpan.FromSeconds(8));
     }
 
+    private sealed record AutostartRequest(bool On);
     private sealed record AutoWatchRequest(int Max);
     private sealed record WatchAddRequest(int TypeId, long LocationId, int RegionId, string? Note);
     private sealed record WatchBatchRequest(IReadOnlyList<int>? TypeIds, long LocationId, int RegionId, string? Note);

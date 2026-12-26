@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MK Jitawatch</title>
   <link rel="icon" href="/favicon.ico?v=2">
-  <link rel="stylesheet" href="/app.css?v=3">
+  <link rel="stylesheet" href="/app.css?v=5">
 </head>
 <body>
   <div class="backdrop" id="backdrop"></div>
@@ -51,6 +51,7 @@
 
       <section class="view" id="view-home">
         <div class="work home">
+          <div class="warn-strip" id="home-stale" hidden></div>
           <div class="cards" id="home-cards"></div>
           <section class="panel-strip">
             <header class="chart-head">
@@ -566,12 +567,13 @@
             <ul id="note-list" style="margin:8px 0 0;padding-left:18px;font-size:13px"></ul>
           </div>
           <div class="panel-strip">
-            <h3>Бэктест «Крик» (грубый)</h3>
+            <h3>Проверка «Крика» на прошлом</h3>
+            <p>Берём старые снимки и смотрим, что стало с каждой вилкой через сутки. Считает около минуты.</p>
             <div class="fields">
-              <label class="field">Дней<input id="bt-days" type="number" min="1" max="120" value="30"></label>
+              <label class="field">Дней<input id="bt-days" type="number" min="2" max="120" value="90"></label>
               <label class="field">&nbsp;<button id="bt-run" class="btn" type="button" style="width:100%">Считать</button></label>
             </div>
-            <pre class="pack-out" id="bt-out"></pre>
+            <div id="bt-out"></div>
           </div>
           <div class="panel-strip">
             <h3>Рефайн (мини, без SDE)</h3>
@@ -715,6 +717,14 @@
             </div>
           </div>
           <div class="panel-strip">
+            <h3>Запуск</h3>
+            <p>«Крику», портфелю и слежению нужна работа без перерывов. При входе в Windows программа встанет в трей, страницу открывать не будет.</p>
+            <div class="fields-check">
+              <label class="field"><input id="autostart" type="checkbox"> Запускать вместе с Windows</label>
+            </div>
+            <div class="form-msg" id="autostart-msg"></div>
+          </div>
+          <div class="panel-strip">
             <h3>База</h3>
             <p>Снимки и дневная история старше срока удаляются. Сохранение ещё и ужимает файл. Журнал — до 2 МБ.</p>
             <div class="fields">
@@ -729,7 +739,7 @@
     </div>
   </div>
   <script src="/ui.js?v=3"></script>
-  <script src="/home.js?v=1"></script>
+  <script src="/home.js?v=2"></script>
   <script>
     const pct = new Intl.NumberFormat("ru-RU", { style: "percent", minimumFractionDigits: 2, maximumFractionDigits: 2 });
     /** Разделители тысяч обычным пробелом (узкий NBSP в части шрифтов почти не виден). */
@@ -1195,6 +1205,7 @@
     function renderStatus(s) {
       UI.status(document.getElementById("status"), s);
       lastStatus = s;
+      Home.stale(s);
       boardCards();
       const collectBtn = document.getElementById("collect");
       const busy = s.state === "orders" || collectWatching;
@@ -1332,6 +1343,7 @@
         history.replaceState(null, "", "#" + name);
       }
       if (name === "home") Home.load();
+      if (name === "fees") fetch("/api/autostart").then(r => r.json()).then(a => { document.getElementById("autostart").checked = a.on; }).catch(() => {});
       if (name === "signal") loadSignals().catch(() => {});
       if (name === "haul") {
         if (haulTab === "trip") loadHaulTrips().catch(() => {});
@@ -1711,6 +1723,18 @@
     document.getElementById("next").addEventListener("click", () => {
       page += 1;
       tick().catch(() => {});
+    });
+    document.getElementById("autostart").addEventListener("change", async event => {
+      const box = event.target;
+      const msg = document.getElementById("autostart-msg");
+      const resp = await fetch("/api/autostart", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on: box.checked })
+      }).catch(() => null);
+      const on = resp?.ok ? (await resp.json()).on : !box.checked;
+      const ok = resp?.ok && on === box.checked;
+      box.checked = on;
+      msg.className = "form-msg" + (ok ? "" : " err");
+      msg.textContent = !ok ? "Не получилось изменить автозапуск." : on ? "Включено. Программа запустится при следующем входе." : "Выключено.";
     });
     document.getElementById("save").addEventListener("click", async () => {
       const msg = document.getElementById("form-msg");
@@ -2639,10 +2663,30 @@
 
     document.getElementById("bt-run").addEventListener("click", async () => {
       const days = Number(document.getElementById("bt-days").value) || 30;
-      const dto = await fetch("/api/backtest/shout?days=" + days).then(r => r.json());
-      document.getElementById("bt-out").textContent =
-        `Дней ${dto.days}: попаданий фильтра ${dto.hits}, сумма оценок ~${isk.format(dto.sumDailyIsk)}\n` +
-        (dto.notes || []).join("\n");
+      const out = document.getElementById("bt-out");
+      out.innerHTML = '<p class="panel-note">Считаем…</p>';
+      const btn = document.getElementById("bt-run");
+      btn.disabled = true;
+      try {
+        const resp = await fetch("/api/backtest/shout?days=" + days);
+        if (!resp.ok) throw new Error();
+        const dto = await resp.json();
+        const p = v => dec.format(v) + "%";
+        out.innerHTML = `<p class="panel-note">Снимков ${dto.snapshots}, проверок ${dto.moments}, с ${msk(dto.from)} по ${msk(dto.to)}. Одна вилка может попасть в несколько проверок.</p>` +
+          dto.tables.map(t => `<h4>${escapeHtml(t.title)}</h4><div class="table-x"><table class="mini-table probe-table"><thead><tr><th></th><th>Вилок</th>
+            <th title="Через сутки вилка ещё даёт плюс после комиссий">Дожили</th>
+            <th title="Купили вчера по лучшей покупке, продаём сегодня по лучшей продаже">В плюсе</th>
+            <th title="Медиана на момент сигнала">Маржа была</th>
+            <th title="Медиана: купили вчера, продаём сегодня">Маржа через сутки</th>
+            <th title="На следующий день кто-то продавал по нашей цене покупки (допуск 1%): значит, наш buy мог исполниться">Купили бы</th>
+            <th title="На следующий день кто-то покупал по нашей цене продажи (допуск 1%)">Продали бы</th>
+            <th title="Сделки доходили до обеих цен">И то и другое</th></tr></thead><tbody>` +
+            t.rows.map(r => `<tr><td>${escapeHtml(r.name)}</td><td>${iskWhole.format(r.count)}</td>` + (r.count
+              ? `<td>${p(r.alive_pct)}</td><td>${p(r.profit_pct)}</td><td>${p(r.margin_was)}</td><td>${p(r.margin_day)}</td><td>${p(r.bought_pct)}</td><td>${p(r.sold_pct)}</td><td>${p(r.both_pct)}</td>`
+              : "<td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>") + "</tr>").join("") + "</tbody></table></div>").join("");
+      } catch {
+        out.innerHTML = '<p class="form-msg err">Не посчиталось. Повторите.</p>';
+      } finally { btn.disabled = false; }
     });
 
     document.getElementById("rf-run").addEventListener("click", async () => {

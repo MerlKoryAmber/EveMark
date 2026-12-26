@@ -19,8 +19,6 @@ public sealed record ContractDeal(
     decimal EdgeIsk,
     decimal EdgeFrac);
 
-public sealed record BacktestDto(int Days, int Hits, decimal SumDailyIsk, IReadOnlyList<string> Notes);
-
 public sealed partial class MarketDb
 {
     public Task EnsureExtraTablesAsync(CancellationToken ct = default) =>
@@ -222,36 +220,6 @@ public sealed partial class MarketDb
             }
 
             return (IReadOnlyList<TypeNote>)list;
-        }, ct);
-
-    public Task<BacktestDto> BacktestShoutAsync(int days, CancellationToken ct = default) =>
-        WithAsync(async conn =>
-        {
-            var fees = await ReadSettingsAsync(conn);
-            var since = Stamp(DateTime.UtcNow.AddDays(-Math.Clamp(days, 1, 120)));
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT COUNT(*) FROM snapshot WHERE taken_at >= $s";
-            cmd.Parameters.AddWithValue("$s", since);
-            var snaps = Convert.ToInt32(await cmd.ExecuteScalarAsync(ct) ?? 0, CultureInfo.InvariantCulture);
-            var load = await LoadRankedAsync(conn, BoardSources.Both, ct);
-            var rows = load.Rows
-                .Where(r => r.MarginFrac >= SignalRule.MinMarginFrac
-                    && r.MarginFrac <= SignalRule.MaxMarginFrac
-                    && r.DailyVolume >= SignalRule.MinDailyVolume
-                    && !IsBlacklisted(conn, r.TypeId))
-                .ToList();
-            await FillHoursAsync(conn, rows, load.Fees, ct, rollingSignal: true);
-            await ApplySignalAverageAsync(conn, rows, ct);
-            rows = rows.Where(r => InSection(r, "shout")).ToList();
-            var hits = rows.Count;
-            var sum = rows.Sum(r => r.DailyIsk ?? 0);
-            var notes = new List<string>
-            {
-                $"Снимков за период: {snaps.ToString(CultureInfo.InvariantCulture)}",
-                $"Грубый прокси: текущий снимок × фильтр Крик (не поминутный бэктест).",
-                $"Налог {fees.SalesTax.ToString("P2", CultureInfo.InvariantCulture)}, брокер {fees.BrokerFee.ToString("P2", CultureInfo.InvariantCulture)}."
-            };
-            return new BacktestDto(days, hits, sum, notes);
         }, ct);
 
     /// <summary>Карточка предмета: текущие цены + дневная история региона (простым языком для UI).</summary>

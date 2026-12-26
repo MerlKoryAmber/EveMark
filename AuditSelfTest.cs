@@ -117,6 +117,37 @@ public static class AuditSelfTest
         Check("auto-rank", AutoWatch.Rank([1, 2, 3, 4], [3, 9, 8, 7], 5).SequenceEqual([1, 2, 3, 9, 8]),
             string.Join(',', AutoWatch.Rank([1, 2, 3, 4], [3, 9, 8, 7], 5)));
 
+        // Выпуск истории: до 11:15 UTC — вчерашний; старая метка того же дня считается устаревшей.
+        var early = HistoryClock.Edition(new DateTime(2026, 1, 5, 11, 14, 0, DateTimeKind.Utc));
+        var late = HistoryClock.Edition(new DateTime(2026, 1, 5, 11, 15, 0, DateTimeKind.Utc));
+        Check("edition", early == "2026-01-04T11" && late == "2026-01-05T11"
+            && string.CompareOrdinal("2026-01-05", late) < 0 && string.CompareOrdinal("2026-01-05", early) > 0, early + " " + late);
+
+        // Бэктест: 1 — выжила, 2 — продажа упала, 3 — пропала, 4 — средняя вне спреда.
+        {
+            var start = new DateTime(2026, 1, 10, 12, 0, 0, DateTimeKind.Utc);
+            Backtest.Bar[] Bars(double avg) => Enumerable.Range(1, 11)
+                .Select(i => new Backtest.Bar(new DateOnly(2026, 1, i), 1000, avg, 10.05e6, 11e6)).ToArray();
+            var engine = new Backtest.Engine(0, 0, new Dictionary<int, Backtest.Bar[]>
+                { [1] = Bars(11e6), [2] = Bars(11e6), [3] = Bars(11e6), [4] = Bars(20e6) });
+            var fork = new Backtest.Quote(10e6, 12e6, 100, 100, 1, 1);
+            for (var i = -7; i <= 0; i++)
+                engine.Add(start.AddHours(i), new Dictionary<int, Backtest.Quote> { [1] = fork, [2] = fork, [3] = fork, [4] = fork });
+            engine.Add(start.AddHours(23), new Dictionary<int, Backtest.Quote>
+                { [1] = fork, [2] = fork with { Sell = 9e6 }, [4] = fork });
+            // момент — шестой снимок, за 2 часа до start: вилке 5 часов, меньше порога
+            Check("bt-moment", engine.Moments == 1 && engine.Samples.Count == 4 && engine.Samples.All(s => s.Hours == 5),
+                $"m={engine.Moments} n={engine.Samples.Count}");
+            var one = Backtest.Row("x", engine.Samples.Where(s => s.Inside).ToList());
+            Check("bt-row", one is { Count: 3, AlivePct: 33.3, ProfitPct: 33.3, MarginWas: 20, BoughtPct: 100, SoldPct: 0, BothPct: 0 }, one.ToString());
+            Check("bt-worked", engine.Samples.All(s => s.WorkedDays == 0) && Backtest.Tables(engine.Samples.Select(s => s with { Hours = 6, WorkedDays = 3 }).ToList())
+                .Single(t => t.Title.StartsWith("Крик по прошлой", StringComparison.Ordinal)).Rows[2].Count == 3, "до продажи 12 млн дни не доходили");
+            Check("bt-place", engine.Samples.Count(s => s.Inside && Math.Abs(s.Place - 0.5) < 1e-9) == 3, "11 млн между 10 и 12 — середина");
+            Check("bt-shout", Backtest.Tables(engine.Samples)[0].Rows[0].Count == 0
+                && Backtest.Tables(engine.Samples.Select(s => s with { Hours = 6 }).ToList())[0].Rows is [{ Count: 3 }, { Count: 1 }, { Count: 0 }],
+                "Крик / Мимо / прочие");
+        }
+
         // Отсев по имени не стирает no_trade.
         var path = Path.Combine(Path.GetTempPath(), "jita-audit-" + Guid.NewGuid().ToString("N") + ".db");
         try
@@ -125,12 +156,14 @@ public static class AuditSelfTest
             await db.InitAsync();
             await db.UpsertNamesAsync([(1, "Boots idle"), (2, "Boots live"), (3, "Ore idle")]);
             await db.RejectAsync([1, 3], "no_trade", "2026-01-01");
-            await db.RejectNamedAsync(n => n.StartsWith("Boots", StringComparison.Ordinal), "cosmetic", "2026-01-02");
+            static string? Boots(string n) => n.StartsWith("Boots", StringComparison.Ordinal) ? "cosmetic" : null;
+            Check("reject-fresh", await db.SyncNameRejectsAsync(Boots, "2026-01-02") == 2
+                && await db.SyncNameRejectsAsync(Boots, "2026-01-02") == 0, "второй проход должен быть пустым");
             var on = await db.RejectedIdsAsync();
             Check("reject-on", on.SetEquals([1, 2, 3]), string.Join(',', on));
             var recheck = await db.RejectsToRecheckAsync("2026-01-03");
             Check("reject-recheck", recheck.SequenceEqual([3]), string.Join(',', recheck));
-            await db.ClearRejectReasonsAsync(["cosmetic"]);
+            await db.SyncNameRejectsAsync(_ => null, "2026-01-02");
             var off = await db.RejectedIdsAsync();
             Check("reject-off", off.SetEquals([1, 3]), string.Join(',', off));
 

@@ -15,7 +15,7 @@ public sealed class CollectorService : BackgroundService
     private int _syncing;
     private int _ordersRunning;
     private DateTime? _announcedDue;
-    private string? _syncUtcDay;
+    private string? _syncEdition;
 
     public CollectorService(MarketDb db, EsiClient esi, IOptions<MarketOptions> options, ILogger<CollectorService> log)
     {
@@ -87,11 +87,11 @@ public sealed class CollectorService : BackgroundService
                     continue;
                 }
 
-                var utcDay = DateOnly.FromDateTime(DateTime.UtcNow).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                if (!string.Equals(_syncUtcDay, utcDay, StringComparison.Ordinal))
+                var edition = HistoryClock.Edition(DateTime.UtcNow);
+                if (!string.Equals(_syncEdition, edition, StringComparison.Ordinal))
                 {
-                    _syncUtcDay = utcDay;
-                    _log.LogInformation("Новый UTC-день {Day}, обновляем историю", utcDay);
+                    _syncEdition = edition;
+                    _log.LogInformation("Выпуск истории {Edition}, обновляем", edition);
                     EnsureSync();
                 }
 
@@ -341,7 +341,7 @@ public sealed class CollectorService : BackgroundService
 
     private async Task SyncLoopAsync(CancellationToken ct)
     {
-        var today = DateOnly.FromDateTime(DateTime.UtcNow).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var today = HistoryClock.Edition(DateTime.UtcNow);
         var settings = await _db.GetSettingsAsync(ct);
         await ApplyNameFiltersAsync(settings, ct);
         var needNames = await _db.TypesNeedingNamesAsync(ct);
@@ -398,27 +398,13 @@ public sealed class CollectorService : BackgroundService
     private async Task ApplyNameFiltersCoreAsync(FeeSettings settings, CancellationToken ct)
     {
         var today = DateOnly.FromDateTime(DateTime.UtcNow).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        await _db.ClearRejectReasonsAsync(["cosmetic", "special_edition", "blueprint"], ct);
-        if (settings.FilterCosmetics)
-        {
-            var n = await _db.RejectNamedAsync(IsCosmetic, "cosmetic", today, ct);
-            if (n > 0)
-                _log.LogInformation("Украшения убраны: {Count}", n);
-        }
-
-        if (settings.FilterSpecialEdition)
-        {
-            var n = await _db.RejectNamedAsync(IsSpecialEdition, "special_edition", today, ct);
-            if (n > 0)
-                _log.LogInformation("Special Edition Assets убраны: {Count}", n);
-        }
-
-        if (settings.FilterBlueprints)
-        {
-            var n = await _db.RejectNamedAsync(IsBlueprint, "blueprint", today, ct);
-            if (n > 0)
-                _log.LogInformation("Блюпринты убраны: {Count}", n);
-        }
+        var fresh = await _db.SyncNameRejectsAsync(name =>
+            settings.FilterCosmetics && IsCosmetic(name) ? "cosmetic"
+            : settings.FilterSpecialEdition && IsSpecialEdition(name) ? "special_edition"
+            : settings.FilterBlueprints && IsBlueprint(name) ? "blueprint"
+            : null, today, ct);
+        if (fresh > 0)
+            _log.LogInformation("Отсев по имени: убрано {Count}", fresh);
     }
 
     private async Task FetchNamesAsync(IReadOnlyList<int> typeIds, CancellationToken ct)

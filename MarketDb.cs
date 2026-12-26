@@ -838,47 +838,77 @@ public sealed partial class MarketDb
 
     private const string NoTradeMark = "|no_trade";
 
-    public async Task<int> RejectNamedAsync(Func<string, bool> match, string reason, string todayUtc, CancellationToken ct = default)
-    {
-        var (ids, idle) = await WithAsync(async conn =>
+    /// <summary>
+    /// Привести отсев по имени к classify (null — не отсекать). Одной транзакцией и только разницу:
+    /// иначе между снятием и возвратом отсеянное мелькало на доске. Возвращает, сколько отсеяно заново.
+    /// </summary>
+    public Task<int> SyncNameRejectsAsync(Func<string, string?> classify, string todayUtc, CancellationToken ct = default) =>
+        WithAsync(async conn =>
         {
-            var list = new List<int>();
-            var noTrade = new List<int>();
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
-                SELECT n.type_id, n.name, r.reason
-                FROM type_name n
-                LEFT JOIN reject r ON r.type_id = n.type_id
-                WHERE r.reason IS NULL OR r.reason = 'no_trade'
-                """;
-            await using var reader = await cmd.ExecuteReaderAsync(ct);
-            while (await reader.ReadAsync(ct))
+            var changes = new List<(int TypeId, string? Reason, bool Fresh)>();
+            await using (var cmd = conn.CreateCommand())
             {
-                var name = reader.GetString(1);
-                if (match(name))
-                    (reader.IsDBNull(2) ? list : noTrade).Add(ReadInt(reader, 0));
+                cmd.CommandText = """
+                    SELECT n.type_id, n.name, r.reason
+                    FROM type_name n LEFT JOIN reject r ON r.type_id = n.type_id
+                    """;
+                await using var reader = await cmd.ExecuteReaderAsync(ct);
+                while (await reader.ReadAsync(ct))
+                {
+                    var now = reader.IsDBNull(2) ? null : reader.GetString(2);
+                    var idle = now is not null && (now == "no_trade" || now.EndsWith(NoTradeMark, StringComparison.Ordinal));
+                    var byName = now is not null && now != "no_trade"
+                        ? now.Replace(NoTradeMark, "", StringComparison.Ordinal)
+                        : null;
+                    // Причины не от имени (старый skin) не трогаем.
+                    if (byName is not null && byName is not ("cosmetic" or "special_edition" or "blueprint"))
+                        continue;
+                    var want = classify(reader.GetString(1));
+                    if (want == byName)
+                        continue;
+                    // «Без сделок» не теряем: снимут галку — вернётся no_trade.
+                    var reason = want is null ? (idle ? "no_trade" : null) : idle ? want + NoTradeMark : want;
+                    changes.Add((ReadInt(reader, 0), reason, now is null));
+                }
             }
 
-            return (list, noTrade);
+            if (changes.Count == 0)
+                return 0;
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
+            await using var drop = conn.CreateCommand();
+            drop.Transaction = tx;
+            drop.CommandText = """
+                DELETE FROM quote WHERE type_id = $t;
+                DELETE FROM daily_history WHERE type_id = $t;
+                DELETE FROM history_sync WHERE type_id = $t;
+                """;
+            var dropId = drop.Parameters.Add("$t", SqliteType.Integer);
+            await using var set = conn.CreateCommand();
+            set.Transaction = tx;
+            set.CommandText = """
+                DELETE FROM reject WHERE type_id = $t;
+                INSERT INTO reject (type_id, reason, checked_on) SELECT $t, $r, $d WHERE $r IS NOT NULL;
+                """;
+            var setId = set.Parameters.Add("$t", SqliteType.Integer);
+            var setReason = set.Parameters.Add("$r", SqliteType.Text);
+            set.Parameters.AddWithValue("$d", todayUtc);
+            foreach (var (typeId, reason, fresh) in changes)
+            {
+                setId.Value = typeId;
+                setReason.Value = (object?)reason ?? DBNull.Value;
+                await set.ExecuteNonQueryAsync(ct);
+                if (!fresh)
+                    continue;
+                dropId.Value = typeId;
+                await drop.ExecuteNonQueryAsync(ct);
+            }
+
+            await tx.CommitAsync(ct);
+            return changes.Count(c => c.Reason is not null && c.Reason != "no_trade");
         }, ct);
-        await RejectAsync(ids, reason, todayUtc, ct);
-        // «без сделок» не теряем: снимут галку отсева по имени — вернётся no_trade
-        await RejectAsync(idle, reason + NoTradeMark, todayUtc, ct);
-        return ids.Count + idle.Count;
-    }
 
     public Task UnrejectAsync(int typeId, CancellationToken ct = default) =>
         WithAsync(conn => ExecAsync(conn, "DELETE FROM reject WHERE type_id = $id AND reason = 'no_trade'", ("$id", typeId)), ct);
-
-    public Task ClearRejectReasonsAsync(IReadOnlyList<string> reasons, CancellationToken ct = default) =>
-        WithAsync(async conn =>
-        {
-            foreach (var reason in reasons)
-            {
-                await ExecAsync(conn, "UPDATE reject SET reason = 'no_trade' WHERE reason = $r", ("$r", reason + NoTradeMark));
-                await ExecAsync(conn, "DELETE FROM reject WHERE reason = $r", ("$r", reason));
-            }
-        }, ct);
 
     public Task<IReadOnlyList<int>> RejectsToRecheckAsync(string todayUtc, CancellationToken ct = default) =>
         WithAsync(async conn =>
@@ -945,7 +975,11 @@ public sealed partial class MarketDb
             var list = new List<HistoryNeed>();
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                SELECT type_id, region_id FROM (
+                WITH turnover AS (
+                    SELECT region_id, type_id, SUM(volume * CAST(average AS REAL)) AS isk
+                    FROM daily_history GROUP BY region_id, type_id
+                )
+                SELECT need.type_id, need.region_id FROM (
                     SELECT q.type_id AS type_id, $forge AS region_id,
                         (CAST(q.best_sell AS REAL) - IFNULL(CAST(q.best_buy AS REAL), 0)) AS score
                     FROM quote q
@@ -961,9 +995,12 @@ public sealed partial class MarketDb
                     WHERE lq.snapshot_id = (SELECT id FROM snapshot ORDER BY taken_at DESC LIMIT 1)
                       AND lq.type_id NOT IN (SELECT type_id FROM reject)
                       AND (h.synced_on IS NULL OR h.synced_on < $today)
-                )
-                GROUP BY type_id, region_id
-                ORDER BY MAX(score) DESC
+                ) need
+                LEFT JOIN turnover t ON t.region_id = need.region_id AND t.type_id = need.type_id
+                GROUP BY need.type_id, need.region_id
+                -- сначала закуп, сигнал и портфель: The Forge, от ходовых; без истории — после известных
+                ORDER BY need.type_id IN (SELECT type_id FROM watchlist) AND need.region_id = $forge DESC,
+                    need.region_id = $forge DESC, t.isk IS NULL, t.isk DESC, MAX(score) DESC
                 """;
             cmd.Parameters.AddWithValue("$today", todayUtc);
             cmd.Parameters.AddWithValue("$forge", TradeHubs.ForgeRegionId);

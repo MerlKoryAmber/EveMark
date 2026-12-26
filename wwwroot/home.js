@@ -75,6 +75,24 @@ const Home = (() => {
       : "Истории пока нет: она докачивается после первого снимка.";
   }
 
+  /** Снимок старше двух часов: всё на столе посчитано по старым ценам. */
+  function stale(s) {
+    const box = $("home-stale");
+    const old = s.lastSnapshotAt && Date.now() - new Date(s.lastSnapshotAt) > 2 * 3600e3;
+    box.hidden = !old;
+    if (!old) return;
+    box.textContent = s.state === "orders"
+      ? `Снимку ${UI.age(s.lastSnapshotAt).replace(" назад", "")}. Уже снимаем новый, через пару минут цифры обновятся. `
+      : `Снимку ${UI.age(s.lastSnapshotAt).replace(" назад", "")}: портфель, «Крик» и рейсы посчитаны по старым ценам. `;
+    if (s.state === "orders") return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-secondary";
+    btn.textContent = "Снять сейчас";
+    btn.addEventListener("click", () => $("collect").click());
+    box.append(btn);
+  }
+
   let running = false;
   async function load() {
     if (running) return;
@@ -133,5 +151,5 @@ const Home = (() => {
     addEventListener("resize", () => { clearTimeout(timer); timer = setTimeout(() => { if (!$("view-home").hidden) chart(); }, 150); });
   }
 
-  return { init, load };
+  return { init, load, stale };
 })();
