@@ -22,7 +22,9 @@
 | `TrayContext.cs` | Трей: Открыть / Сигнал / «Оповещения о заработке» / Выход. Шарик «Крик» отключается галкой (`setting.tray_notify`) |
 | `MarketOptions.cs` | Регион, станция, порог цены, период снимка |
 | `appsettings.json` | Значения `Market` |
-| `wwwroot/index.html` | Доска, сигнал, настройки |
+| `wwwroot/index.html` | Разметка и вся логика экранов: запросы, таблицы, формы |
+| `wwwroot/app.css` | Все стили: цвета в `:root` (тёмно-синий и золото), иконки `data-icon` |
+| `wwwroot/ui.js` | Оформление: плитки, статус, кнопки «Фильтры» и «Параметры», графики карточки (`UI.priceChart`, `UI.volumeChart`) |
 | `app.ico` | Иконка exe. Трей читает `wwwroot/favicon.ico`, тот же файл |
 | `CLAUDE.md` | Метод агента. Читать до этой карты |
 | `docs/SKELETON.md` | Эта карта |
