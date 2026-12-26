@@ -1,0 +1,17 @@
+# сборка и публикация
+bin/
+obj/
+publish/
+# живая база и лог
+data/
+*.db
+*.db-wal
+*.db-shm
+# инструменты и служебное
+.git/
+.claude/
+tools/
+graphify-out/
+# картинки
+wwwroot/assets/
+*.ico

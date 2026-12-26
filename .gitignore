@@ -7,4 +7,9 @@ data/
 *.db-shm
 *.user
 
-tools/
+tools/*
+!tools/graphify.ps1
+!tools/graphify-setup.ps1
+
+# граф знаний
+graphify-out/
