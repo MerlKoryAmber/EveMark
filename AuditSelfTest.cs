@@ -38,6 +38,18 @@ public static class AuditSelfTest
         var small = PortfolioBuilder.BuildCandidate(row, "jita", set with { Capital = 100_000_000 }, 0.015m, 100)!;
         Check("profit-capped", small.QtyMax == 10 && small.ProfitMax == 3_350_000m, $"q={small.QtyMax} p={small.ProfitMax}");
 
+        // Фильтр вилки портфеля: 3–100% и средняя сделок внутри спреда.
+        var real = row with { MarginFrac = 0.1m, Average = 11_000_000m };
+        Check("spread-ok", SignalRule.RealSpread(real), "рабочая вилка отсеяна");
+        Check("spread-wide", !SignalRule.RealSpread(real with { MarginFrac = 2.76m }), "276% прошло");
+        Check("spread-outside", !SignalRule.RealSpread(real with { Average = 13_000_000m }), "средняя вне спреда прошла");
+        Check("spread-no-average", !SignalRule.RealSpread(real with { Average = null }), "без средней прошла");
+        var live = real with { DailyVolume = 100, BuyVolume = 9, SellVolume = 9 };
+        var mixed = PortfolioBuilder.Build(set with { MinVolumeDay = 1 },
+            [(live, "jita"), (live with { TypeId = 2, MarginFrac = 2.76m }, "jita")], 0.015m, null);
+        Check("spread-portfolio", mixed.Rows.Count == 1 && mixed.RejectedCount.UnrealSpread == 1,
+            $"rows={mixed.Rows.Count} unreal={mixed.RejectedCount.UnrealSpread}");
+
         // Часовые снимки: 4 шага, buy менялся 2 раза, sell 0; пара через ночь не считается.
         var t0 = new DateTime(2026, 1, 2, 12, 0, 0, DateTimeKind.Utc);
         List<(DateTime, decimal, decimal)> pts =

@@ -113,6 +113,7 @@ public sealed record PortfolioRejected(
     [property: JsonPropertyName("low_volume")] int LowVolume,
     [property: JsonPropertyName("low_profit")] int LowProfit,
     [property: JsonPropertyName("high_competitors")] int HighCompetitors,
+    [property: JsonPropertyName("unreal_spread")] int UnrealSpread,
     int Excluded,
     int Dedup);
 
@@ -146,13 +147,14 @@ public static class PortfolioBuilder
         string? snapshotTime)
     {
         var exclude = new HashSet<int>(settings.Exclude ?? []);
-        var rejected = new PortfolioRejected(0, 0, 0, 0, 0, 0, 0);
+        var rejected = new PortfolioRejected(0, 0, 0, 0, 0, 0, 0, 0);
         var built = new List<PortfolioCandidate>();
         var noMargin = 0;
         var lowHours = 0;
         var lowVolume = 0;
         var lowProfit = 0;
         var highCompetitors = 0;
+        var unrealSpread = 0;
         var excluded = 0;
 
         foreach (var (row, loc) in sourced)
@@ -195,6 +197,12 @@ public static class PortfolioBuilder
                 continue;
             }
 
+            if (!SignalRule.RealSpread(row))
+            {
+                unrealSpread++;
+                continue;
+            }
+
             var cand = BuildCandidate(row, loc, settings, brokerFee, v.Value);
             if (cand is null)
             {
@@ -233,7 +241,7 @@ public static class PortfolioBuilder
         }
 
         rejected = new PortfolioRejected(
-            noMargin, lowHours, lowVolume, lowProfit, highCompetitors, excluded, dedupDropped);
+            noMargin, lowHours, lowVolume, lowProfit, highCompetitors, unrealSpread, excluded, dedupDropped);
         var candidates = byType.Values
             .Select(c => new OptCand
             {

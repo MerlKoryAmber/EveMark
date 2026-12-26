@@ -94,6 +94,17 @@ public static class SignalRule
     public const decimal MinDailyIsk = 10_000_000m;
     public const long MinTouch = 2;
     public const int MinMoves = 3;
+
+    /// <summary>
+    /// Вилка похожа на рабочую: маржа 3–100% и средняя сделок внутри спреда. Шире — обычно брошенный
+    /// ордер: по таким ценам дневной объём региона не проходит. Нет средней — не доказано.
+    /// </summary>
+    public static bool RealSpread(BoardRow row) =>
+        row.MarginFrac >= MinMarginFrac
+        && row.MarginFrac <= MaxMarginFrac
+        && row.Average is decimal average
+        && average >= row.BestBuy
+        && average <= row.BestSell;
 }
 
 public sealed class BoardDto
@@ -1813,17 +1824,27 @@ public sealed partial class MarketDb
                 ReadLong(reader, 5)));
         }
 
+        await reader.DisposeAsync();
+        await using var lastCmd = conn.CreateCommand();
+        lastCmd.CommandText = "SELECT MAX(taken_at) FROM snapshot";
+        var lastText = await lastCmd.ExecuteScalarAsync(ct) as string;
+        var lastTaken = lastText is null
+            ? (DateTime?)null
+            : DateTime.Parse(lastText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+
         for (var i = 0; i < rows.Count; i++)
         {
             var row = rows[i];
             var points = series.GetValueOrDefault(row.TypeId);
+            // Нет в последнем снимке доски — старая серия часов не считается живой.
+            var alive = points is { Count: > 0 } && points[0].Time == lastTaken;
             // Дёргают/сжатие: только плотная серия ≤90 мин — скользящее окно не меняет.
             var (buyMoves, sellMoves) = Moves(points);
             var (buyMovesDay, sellMovesDay) = MovesPerDay(
                 points?.Select(x => (x.Time, x.Buy, x.Sell)).ToList() ?? []);
             rows[i] = row with
             {
-                Hours = rollingSignal ? StreakRolling(points, fees) : Streak(points, fees),
+                Hours = !alive ? 0 : rollingSignal ? StreakRolling(points, fees) : Streak(points, fees),
                 Thin = ThinSide(row.BuyVolume, row.SellVolume),
                 BuyMoves = buyMoves,
                 SellMoves = sellMoves,

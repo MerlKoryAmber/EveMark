@@ -171,6 +171,7 @@ public sealed partial class MarketDb
                 .Where(r => !IsBlacklisted(conn, r.TypeId))
                 .ToList();
             await FillHoursAsync(conn, rows, load.Fees, ct);
+            await ApplySignalAverageAsync(conn, rows, ct);
             return (IReadOnlyList<BoardRow>)rows;
         }, ct);
 

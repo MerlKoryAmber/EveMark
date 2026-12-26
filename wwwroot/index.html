@@ -2565,7 +2565,7 @@
         `${isk.format(t.profit_day)}/сутки · ${dec.format(t.roi_day_pct)}%/сутки · оборот ${dec.format(t.avg_turnover_days)} дн`;
       const rj = dto.rejected_count || {};
       document.getElementById("pf-rejected").textContent =
-        `Отсеяно: нет маржи ${rj.no_margin || 0}, мало часов ${rj.low_hours || 0}, мало объёма ${rj.low_volume || 0}, много конкурентов ${rj.high_competitors || 0}, ниже порога ${rj.low_profit || 0}, исключено ${rj.excluded || 0}, дубль Jita/Perimeter ${rj.dedup || 0}`;
+        `Отсеяно: нет маржи ${rj.no_margin || 0}, мало часов ${rj.low_hours || 0}, мало объёма ${rj.low_volume || 0}, нереальная вилка ${rj.unreal_spread || 0}, много конкурентов ${rj.high_competitors || 0}, ниже порога ${rj.low_profit || 0}, исключено ${rj.excluded || 0}, дубль Jita/Perimeter ${rj.dedup || 0}`;
       const ex = (dto.settings && dto.settings.exclude) || [];
       document.getElementById("portfolio-excluded-btn").textContent = `Исключённые (${ex.length})`;
       renderPortfolioRows();
