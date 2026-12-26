@@ -142,6 +142,7 @@ internal static class Program
             var dto = await db.GetTypeProbeAsync(typeId, regionId, days ?? 14, ct);
             return dto is null ? Results.NotFound(new { error = "typeId" }) : Results.Ok(dto);
         });
+        app.MapGet("/api/overview", (MarketDb db, int? days, CancellationToken ct) => db.GetOverviewAsync(days ?? 30, ct));
         app.MapGet("/api/portfolio", async (
             MarketDb db,
             long? capital,

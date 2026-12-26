@@ -1,5 +1,5 @@
 # graphify-gate.ps1 - PreToolUse hook: blocks BROAD code exploration (CLAUDE.md, section 21).
-# Taken from MK MG and adapted: C# sources lie in the repo root, PowerShell tool is covered too.
+# C# sources lie in the repo root, PowerShell tool is covered too.
 # Targeted ops (one file, one subfolder, filtering another command's output) pass through.
 # Output: JSON permissionDecision=deny on block; nothing = normal permission flow.
 # ASCII only: survives Windows PowerShell 5.1 encodings.

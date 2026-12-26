@@ -445,3 +445,34 @@ table.data td.left a:hover { color: var(--gold); }
 }
 
 #hl-trips-table td.left { text-transform: capitalize; }
+
+/* ---------- обзор */
+[data-icon="home"] { --icon: var(--i-home); }
+:root { --i-home: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 14l4-4'/%3E%3Cpath d='M3.300 19a10 10 0 1 1 17.400 0Z'/%3E%3C/svg%3E"); }
+.home { padding-top: var(--pad); gap: 14px; }
+.chart-head, .list-card > header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.chart-head p, .list-card > header p { margin: 0; }
+.chart.bare { margin: 10px 0 0; padding: 0; border: 0; background: none; }
+.home-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 14px; }
+.list-card > header { margin-bottom: 8px; }
+.list-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 14px;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.list-row:hover { background: var(--hover); }
+.list-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list-value { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.list-sub, .list-note { font-size: 12.5px; color: var(--text-3); }
+.list-note { text-align: right; }
+.list-empty { padding: 18px 0; text-align: center; }

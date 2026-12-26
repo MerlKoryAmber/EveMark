@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MK Jitawatch</title>
   <link rel="icon" href="/favicon.ico?v=2">
-  <link rel="stylesheet" href="/app.css?v=2">
+  <link rel="stylesheet" href="/app.css?v=3">
 </head>
 <body>
   <div class="backdrop" id="backdrop"></div>
@@ -29,7 +29,8 @@
       <button id="collect" class="btn" type="button" data-icon="refresh" title="Внеочередной снимок рынка по всем хабам">Снять сейчас</button>
       <nav class="sidebar-nav">
         <div class="nav-label">Торговля</div>
-        <button class="nav-item active" type="button" data-view="board" data-icon="cart">Закуп</button>
+        <button class="nav-item active" type="button" data-view="home" data-icon="home">Обзор</button>
+        <button class="nav-item" type="button" data-view="board" data-icon="cart">Закуп</button>
         <button class="nav-item" type="button" data-view="signal" data-icon="bell">Сигнал</button>
         <button class="nav-item" type="button" data-view="portfolio" data-icon="case">Портфель</button>
         <button class="nav-item" type="button" data-view="haul" data-icon="truck">Развоз</button>
@@ -44,11 +45,46 @@
     <div class="main">
       <header class="topbar">
         <button class="nav-toggle" id="nav-toggle" type="button">Меню</button>
-        <h2 id="title">Закуп</h2>
+        <h2 id="title">Обзор</h2>
         <div class="topbar-user" id="status">загрузка…</div>
       </header>
 
-      <section class="view" id="view-board">
+      <section class="view" id="view-home">
+        <div class="work home">
+          <div class="cards" id="home-cards"></div>
+          <section class="panel-strip">
+            <header class="chart-head">
+              <div><h3>Оборот рынка The Forge</h3><p id="home-chart-note">Считаем…</p></div>
+              <div class="tabs">
+                <button class="btn btn-secondary" type="button" data-days="7">7 дней</button>
+                <button class="btn" type="button" data-days="30">30 дней</button>
+                <button class="btn btn-secondary" type="button" data-days="90">90 дней</button>
+              </div>
+            </header>
+            <div id="home-chart"></div>
+          </section>
+          <div class="home-grid">
+            <section class="panel-strip list-card">
+              <header><div><h3>Лучшее на закупе</h3><p>Маржа 3–100%, от 10 штук в сутки. Оценка в сутки</p></div><button class="btn btn-secondary" type="button" data-go="board">Закуп</button></header>
+              <div id="home-board"><p class="list-empty">Считаем…</p></div>
+            </section>
+            <section class="panel-strip list-card">
+              <header><div><h3>Портфель</h3><p>Под ваши капитал и слоты. Прибыль в сутки</p></div><button class="btn btn-secondary" type="button" data-go="portfolio">Портфель</button></header>
+              <div id="home-portfolio"><p class="list-empty">Считаем…</p></div>
+            </section>
+            <section class="panel-strip list-card">
+              <header><div><h3>Крик</h3><p>Стабильная вилка, средняя цена внутри спреда</p></div><button class="btn btn-secondary" type="button" data-go="signal">Сигнал</button></header>
+              <div id="home-signal"><p class="list-empty">Считаем…</p></div>
+            </section>
+            <section class="panel-strip list-card">
+              <header><div><h3>Рейсы</h3><p>Под ваш трюм и бюджет. Прибыль за рейс</p></div><button class="btn btn-secondary" type="button" data-go="haul">Рейс</button></header>
+              <div id="home-trips"><p class="list-empty">Считаем…</p></div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <section class="view" id="view-board" hidden>
         <div class="cards" id="board-cards"></div>
         <div class="toolbar">
           <button id="board-watch-add" class="btn btn-secondary" type="button" data-icon="eye" title="Отмеченные строки → слежение на Jita 4-4">В слежение</button>
@@ -676,7 +712,8 @@
       </section>
     </div>
   </div>
-  <script src="/ui.js?v=2"></script>
+  <script src="/ui.js?v=3"></script>
+  <script src="/home.js?v=1"></script>
   <script>
     const pct = new Intl.NumberFormat("ru-RU", { style: "percent", minimumFractionDigits: 2, maximumFractionDigits: 2 });
     /** Разделители тысяч обычным пробелом (узкий NBSP в части шрифтов почти не виден). */
@@ -695,7 +732,7 @@
     const iskWhole = isk;
     /** Объёмы м³, дни, прочие дроби «как есть» — не ISK. */
     const dec = { format: v => fmtNum(v, 2) };
-    const titles = { board: "Закуп", signal: "Сигнал", haul: "Развоз", portfolio: "Портфель", watch: "Слежение", tools: "Ещё", fees: "Настройки" };
+    const titles = { home: "Обзор", board: "Закуп", signal: "Сигнал", haul: "Развоз", portfolio: "Портфель", watch: "Слежение", tools: "Ещё", fees: "Настройки" };
     let lastTrips = null;
     let lastTripDetail = null;
     let lastBasketRows = [];
@@ -1260,7 +1297,7 @@
 
     function showView(name) {
       const known = Object.keys(titles);
-      if (!known.includes(name)) name = "board";
+      if (!known.includes(name)) name = "home";
       document.querySelectorAll(".nav-item").forEach(btn => btn.classList.toggle("active", btn.dataset.view === name));
       document.querySelectorAll(".view").forEach(view => { view.hidden = view.id !== "view-" + name; });
       document.getElementById("title").textContent = titles[name] || name;
@@ -1270,11 +1307,12 @@
         localStorage.setItem("jita-view", name);
         if (name === "haul") localStorage.setItem("jita-haul-tab", haulTab);
       } catch (_) {}
-      if (name === "board") {
+      if (name === "home") {
         if (location.hash && location.hash !== "#") history.replaceState(null, "", location.pathname + location.search);
       } else if (location.hash !== "#" + name) {
         history.replaceState(null, "", "#" + name);
       }
+      if (name === "home") Home.load();
       if (name === "signal") loadSignals().catch(() => {});
       if (name === "haul") {
         if (haulTab === "trip") loadHaulTrips().catch(() => {});
@@ -1498,6 +1536,7 @@
       const params = columnFilters().params;
       const board = await fetch("/api/recommendations?" + params).then(r => r.json());
       renderTable(board);
+      if (!document.getElementById("view-home").hidden) Home.load();
       if (!document.getElementById("view-signal").hidden) await loadSignals();
       if (!document.getElementById("view-haul").hidden) await loadHaul();
       if (!settingsReady) {
@@ -1830,6 +1869,7 @@
     });
     buildSignalHead();
     UI.init();
+    Home.init();
     document.getElementById("watch-add").addEventListener("click", async () => {
       const typeId = Number(document.getElementById("watch-type").value);
       const hub = watchHubs[document.getElementById("watch-hub").value];
@@ -2587,15 +2627,15 @@
     } catch (_) {}
     {
       const fromHash = (location.hash || "").replace(/^#/, "");
-      let start = "board";
+      let start = "home";
       try {
-        start = localStorage.getItem("jita-view") || fromHash || "board";
+        start = localStorage.getItem("jita-view") || fromHash || "home";
       } catch (_) {
-        start = fromHash || "board";
+        start = fromHash || "home";
       }
       if (fromHash && Object.keys(titles).includes(fromHash)) start = fromHash;
-      if (!Object.keys(titles).includes(start)) start = "board";
-      if (start !== "board") showView(start);
+      if (!Object.keys(titles).includes(start)) start = "home";
+      if (start !== "home") showView(start);
     }
     tick();
     setInterval(() => {

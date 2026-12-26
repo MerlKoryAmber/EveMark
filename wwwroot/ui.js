@@ -9,6 +9,7 @@ const UI = (() => {
     const n = Number(v) || 0;
     const a = Math.abs(n);
     const f = (x, unit) => new Intl.NumberFormat("ru-RU", { maximumSignificantDigits: 3 }).format(x) + unit;
+    if (a >= 1e12) return f(n / 1e12, " трлн");
     if (a >= 1e9) return f(n / 1e9, " млрд");
     if (a >= 1e6) return f(n / 1e6, " млн");
     if (a >= 1e3) return f(n / 1e3, " тыс");
@@ -107,7 +108,6 @@ const UI = (() => {
 
   // ---------- графики
   const NS = "http://www.w3.org/2000/svg";
-  const W = 460;
   const PAD = { l: 58, r: 10, t: 8, b: 22 };
   const DAY = 86400000;
   function svgEl(tag, attrs) {
@@ -127,9 +127,10 @@ const UI = (() => {
   }
 
   /** Общая рамка: оси, перекрестие, подсказка мышью и стрелками. points: [{t, ...}] по возрастанию. */
-  function frame(host, { title, legend, points, lo, hi, height, rows, label }) {
-    host.className = "chart";
-    host.replaceChildren(node("div", "chart-title", title));
+  function frame(host, { title, legend, points, lo, hi, height, rows, label, width = 460 }) {
+    const W = width;
+    host.className = title ? "chart" : "chart bare";
+    host.replaceChildren(...(title ? [node("div", "chart-title", title)] : []));
     if (!points.length) {
       host.append(node("div", "chart-empty", "За эти дни данных нет"));
       return null;
@@ -157,7 +158,7 @@ const UI = (() => {
       tx.textContent = short(v);
       svg.append(tx);
     }
-    const every = Math.max(1, Math.ceil((t1 - t0) / DAY / 5));
+    const every = Math.max(1, Math.ceil((t1 - t0) / DAY / Math.max(2, Math.floor((W - PAD.l) / 80))));
     for (let t = t1; t >= t0; t -= every * DAY) {
       const tx = svgEl("text", { x: x(t), y: height - 5, "text-anchor": "middle" });
       tx.textContent = dayText(t);
@@ -207,7 +208,7 @@ const UI = (() => {
       e.preventDefault();
       show(Math.min(points.length - 1, Math.max(0, at + d)));
     });
-    return { plot, x, y };
+    return { plot, x, y, svg };
   }
 
   const stamp = day => Date.parse(day + "T00:00:00Z");
@@ -247,6 +248,23 @@ const UI = (() => {
     }
   }
 
+  /** Один ряд с заливкой, шкала от нуля, ширина по контейнеру: при смене размера вызвать снова. days: [{day, v}] */
+  function areaChart(host, days, { name, label }) {
+    const points = days.map(d => ({ t: stamp(d.day), v: d.v })).filter(p => p.t).sort((a, b) => a.t - b.t);
+    const c = frame(host, {
+      points, label, lo: 0, hi: Math.max(1, ...points.map(p => p.v)) * 1.08, height: 230, width: Math.max(280, host.clientWidth),
+      rows: p => [[name, short(p.v), "var(--gold)"]]
+    });
+    if (!c) return;
+    const line = points.map(p => `${c.x(p.t).toFixed(1)},${c.y(p.v).toFixed(1)}`).join(" L");
+    const fade = svgEl("linearGradient", { id: host.id + "-fade", x1: 0, y1: 0, x2: 0, y2: 1 });
+    fade.append(svgEl("stop", { offset: 0, "stop-color": "var(--gold)", "stop-opacity": 0.42 }), svgEl("stop", { offset: 1, "stop-color": "var(--gold)", "stop-opacity": 0.02 }));
+    c.svg.prepend(fade);
+    c.plot.append(
+      svgEl("path", { d: `M${c.x(points[0].t)},${c.y(0)} L${line} L${c.x(points.at(-1).t)},${c.y(0)} Z`, fill: `url(#${host.id}-fade)` }),
+      svgEl("path", { d: "M" + line, fill: "none", stroke: "var(--gold)", "stroke-width": 2, "stroke-linejoin": "round" }));
+  }
+
   function volumeChart(host, history, region) {
     const points = (history || [])
       .map(d => ({ t: stamp(d.day), v: Number(d.volume) || 0 }))
@@ -270,5 +288,5 @@ const UI = (() => {
     }
   }
 
-  return { init, cards, short, num, clock, age, status, priceChart, volumeChart };
+  return { init, cards, short, num, clock, age, status, priceChart, volumeChart, areaChart };
 })();

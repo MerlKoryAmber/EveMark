@@ -50,6 +50,11 @@ public static class AuditSelfTest
         Check("spread-portfolio", mixed.Rows.Count == 1 && mixed.RejectedCount.UnrealSpread == 1,
             $"rows={mixed.Rows.Count} unreal={mixed.RejectedCount.UnrealSpread}");
 
+        // Обзор: недокачанный последний день отрезается, обычные выходные — нет.
+        List<OverviewDay> Turn(params int[] types) => types.Select((n, i) => new OverviewDay($"2026-01-{i + 1:00}", n, n, n)).ToList();
+        Check("overview-partial", MarketDb.TrimPartialTail(Turn(100, 98, 101, 99, 40)).Count == 4, "неполный день остался");
+        Check("overview-weekend", MarketDb.TrimPartialTail(Turn(100, 98, 101, 99, 90)).Count == 5, "обычный день отрезан");
+
         // Часовые снимки: 4 шага, buy менялся 2 раза, sell 0; пара через ночь не считается.
         var t0 = new DateTime(2026, 1, 2, 12, 0, 0, DateTimeKind.Utc);
         List<(DateTime, decimal, decimal)> pts =

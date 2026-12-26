@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="navy">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UI-kit: образец</title>
+  <style>
+    /* Четыре палитры для проверки набора. В проекте подключать свои темы. */
+    :root[data-theme="navy"] { --mk-surface: #141c2a; --mk-surface-hover: #1a2436; --mk-border: #2a3548; --mk-border-light: #232d3f; --mk-header-dark: #0a1220; --mk-text: #d6dee8; --mk-muted: #8a94a3; --mk-accent: #c9a96e; --mk-on-accent: #0c121c; --mk-ok: #3daa6d; --mk-err: #e06b63; --mk-warn: #d4a017; }
+    :root[data-theme="green"] { --mk-surface: #0f1b26; --mk-surface-hover: #142433; --mk-border: #24394b; --mk-border-light: #1d3042; --mk-header-dark: #0c1620; --mk-text: #e3ecf3; --mk-muted: #8fa6b8; --mk-accent: #d7a845; --mk-on-accent: #14100a; --mk-ok: #6fae8c; --mk-err: #e06b63; --mk-warn: #d4a017; }
+    :root[data-theme="bronze"] { --mk-surface: #241a12; --mk-surface-hover: #2e2217; --mk-border: #4d3823; --mk-border-light: #3a2a1a; --mk-header-dark: #1a120b; --mk-text: #eadbc0; --mk-muted: #a48e6c; --mk-accent: #c9973f; --mk-on-accent: #1b120a; --mk-ok: #86a352; --mk-err: #c0573c; --mk-warn: #d4a017; }
+    :root[data-theme="cyan"] { --mk-surface: #121a28; --mk-surface-hover: #1a2436; --mk-border: #2a3548; --mk-border-light: #232d3f; --mk-header-dark: #0a1220; --mk-text: #e8eef5; --mk-muted: #b8c2d0; --mk-accent: #0dbfd7; --mk-on-accent: #0b121c; --mk-ok: #3daa6d; --mk-err: #ff5268; --mk-warn: #86dfeb; }
+  </style>
+  <link rel="stylesheet" href="kit.css">
+</head>
+<body>
+  <div class="backdrop" id="backdrop"></div>
+  <div class="sheet-backdrop" id="sheet-backdrop"></div>
+  <aside class="sheet" id="sheet" role="dialog" aria-labelledby="sheet-title">
+    <div class="sheet-head"><h3 id="sheet-title">srv-01.example.local</h3><button class="btn btn-secondary" type="button" id="sheet-close">Закрыть</button></div>
+    <div class="sheet-body">
+      <p class="note">Главный вывод одной фразой. Подробности ниже.</p>
+      <div class="sheet-kv"><span>Адрес</span><span>10.0.0.5</span><span>Последняя проверка</span><span>12:40 МСК</span></div>
+      <div id="sheet-band"></div>
+      <div id="sheet-bars"></div>
+      <details><summary>Цифры таблицей</summary><table class="mini-table"><thead><tr><th>День</th><th>Событий</th></tr></thead><tbody id="sheet-table"></tbody></table></details>
+    </div>
+  </aside>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-brand"><div><div class="brand-title">Панель</div><span class="brand-sub">что это за программа</span></div></div>
+      <button class="btn sidebar-action" type="button" data-icon="refresh">Главное действие</button>
+      <nav class="sidebar-nav">
+        <div class="nav-label">Работа</div>
+        <button class="nav-item active" type="button" data-icon="home" aria-current="page">Обзор</button>
+        <button class="nav-item" type="button" data-icon="bell">События</button>
+        <button class="nav-item" type="button" data-icon="case">Объекты</button>
+        <div class="nav-spacer"></div>
+        <button class="nav-item" type="button" data-icon="gear">Настройки</button>
+      </nav>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <button class="nav-toggle" id="nav-toggle" type="button">Меню</button>
+        <h2>Обзор</h2>
+        <div class="topbar-user"><span class="pill" data-tone="good">Готов</span><span class="pill" data-tone="busy">Проверяем 3 из 12</span><span class="pill" data-tone="bad">Нет связи</span></div>
+      </header>
+      <section class="view" id="view-demo">
+        <div class="work dash">
+          <div class="cards" id="cards"></div>
+          <section class="panel-strip">
+            <header class="chart-head">
+              <div><h3>События по дням</h3><p>Одна фраза с итогом: в среднем 1,2 тыс в день.</p></div>
+              <div class="tabs" id="days"><button class="btn btn-secondary" type="button" data-days="7">7 дней</button><button class="btn" type="button" data-days="30">30 дней</button></div>
+            </header>
+            <div id="area"></div>
+          </section>
+          <div class="toolbar" style="padding:0">
+            <label class="field" style="flex-direction:row;align-items:center">Тема
+              <select id="theme"><option value="navy">Тёмно-синяя</option><option value="green">Лесная</option><option value="bronze">Бронзовая</option><option value="cyan">Голубая</option></select>
+            </label>
+            <div class="toolbar-right">
+              <button class="btn btn-secondary" type="button" data-filters data-icon="filter">Фильтры</button>
+              <button class="btn btn-secondary" type="button" data-params="params" data-icon="gear">Параметры</button>
+            </div>
+          </div>
+          <div class="panel-strip" id="params">
+            <div class="fields">
+              <label class="field">Срок хранения, дней<input type="number" value="90"></label>
+              <label class="field">Режим<select><option>Обычный</option><option>Строгий</option></select></label>
+            </div>
+            <div class="fields-check" style="margin-top:12px"><label class="field"><input type="checkbox" checked> Включено</label><label class="field"><input type="checkbox"> Выключено</label></div>
+          </div>
+          <div class="table-wrap" style="flex:0 0 auto">
+            <div class="table-scroll">
+              <table class="data">
+                <thead>
+                  <tr class="cols"><th class="left">Объект</th><th class="left">Состояние</th><th class="sorted">Событий</th><th>Изменение</th></tr>
+                  <tr class="filters"><th class="left"><input class="col-filter" type="search" aria-label="Объект"></th><th></th><th><span class="range"><input class="col-filter" placeholder="от" aria-label="Событий от"><input class="col-filter" placeholder="до" aria-label="Событий до"></span></th><th></th></tr>
+                </thead>
+                <tbody id="rows"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="dash-grid">
+            <section class="panel-strip list-card">
+              <header><div><h3>Требует внимания</h3><p>Не больше пяти строк</p></div><button class="btn btn-secondary" type="button">Все</button></header>
+              <button class="list-row" type="button"><span class="list-name">srv-02.example.local</span><span class="list-value">12</span><span class="list-sub">сертификат истекает через 3 дня</span><span class="list-note">сегодня</span></button>
+            </section>
+            <section class="panel-strip list-card">
+              <header><div><h3>Очередь</h3><p>Пустое состояние объясняет, почему пусто</p></div></header>
+              <p class="list-empty">Очередь пуста: всё доставлено.</p>
+            </section>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+  <script src="kit.js"></script>
+  <script>
+    // Данные выдуманы: это образец оформления.
+    const $ = id => document.getElementById(id);
+    const series = n => Array.from({ length: n }, (_, i) => {
+      const day = new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10);
+      const v = Math.round(1200 + 300 * Math.sin(i / 3) + 120 * Math.cos(i * 1.7));
+      return { day, v, low: v - 200, high: v + 150 };
+    });
+    let days = 30;
+    const area = () => Kit.areaChart($("area"), series(30).slice(-days), { name: "событий", label: "График: события по дням" });
+    Kit.cards("cards", [
+      { label: "Событий сегодня", value: "1 240", sub: "на 12% больше обычного" },
+      { label: "Объектов", value: "48 из 50", sub: "два без связи" },
+      { label: "Очередь", value: "0", sub: "всё доставлено" },
+      { label: "Последняя проверка", value: "12:40", sub: "3 мин назад" }
+    ]);
+    $("rows").innerHTML = [["srv-01.example.local", "в работе", 1240, "+12%"], ["srv-02.example.local", "внимание", 310, "−4%"], ["srv-03.example.local", "в работе", 95, "0%"]]
+      .map(r => `<tr class="row-open"><td class="left"><button type="button" class="row-name">${r[0]}</button></td><td class="left"><span class="badge">${r[1]}</span></td><td>${Kit.num(r[2])}</td><td>${r[3]}</td></tr>`).join("");
+    const sheet = on => {
+      $("sheet").classList.toggle("open", on);
+      $("sheet-backdrop").classList.toggle("show", on);
+      if (!on) return;
+      Kit.bandChart($("sheet-band"), series(14), { title: "Задержка, мс", lowName: "минимум", highName: "максимум", label: "График: минимальная и максимальная задержка по дням" });
+      Kit.barChart($("sheet-bars"), series(14), { title: "Событий за день", name: "событий", label: "График: события по дням" });
+      $("sheet-table").innerHTML = series(14).map(d => `<tr><td>${d.day}</td><td>${Kit.num(d.v)}</td></tr>`).join("");
+      $("sheet-close").focus();
+    };
+    $("rows").addEventListener("click", () => sheet(true));
+    $("sheet-close").addEventListener("click", () => sheet(false));
+    $("sheet-backdrop").addEventListener("click", () => sheet(false));
+    document.addEventListener("keydown", e => { if (e.key === "Escape") sheet(false); });
+    $("days").addEventListener("click", e => {
+      const b = e.target.closest("[data-days]");
+      if (!b) return;
+      days = Number(b.dataset.days);
+      $("days").querySelectorAll(".btn").forEach(x => x.classList.toggle("btn-secondary", x !== b));
+      area();
+    });
+    $("theme").addEventListener("change", e => { document.documentElement.dataset.theme = e.target.value; });
+    const menu = on => { $("sidebar").classList.toggle("open", on); $("backdrop").classList.toggle("show", on); };
+    $("nav-toggle").addEventListener("click", () => menu(true));
+    $("backdrop").addEventListener("click", () => menu(false));
+    Kit.init();
+    area();
+    addEventListener("resize", area);
+  </script>
+</body>
+</html>

@@ -27,6 +27,9 @@
 | `wwwroot/ui.js` | Оформление: плитки, статус, кнопки «Фильтры» и «Параметры», графики карточки (`UI.priceChart`, `UI.volumeChart`) |
 | `app.ico` | Иконка exe. Трей читает `wwwroot/favicon.ico`, тот же файл |
 | `CLAUDE.md` | Метод агента. Читать до этой карты |
+| `wwwroot/home.js` | Вкладка «Обзор»: сводка из готовых запросов и `/api/overview` |
+| `MarketDb.Overview.cs` | Оборот The Forge по дням, кэш 15 минут |
+| `docs/ui-kit/` | Инструкция и образец интерфейса для соседних проектов. Копия, сама не обновляется |
 | `docs/SKELETON.md` | Эта карта |
 | `CURSOR_HANDOFF.txt` | Короткий статус сессии |
 | `.claude/settings.json`, `.claude/hooks/graphify-gate.ps1` | Хук Claude Code: широкий поиск по коду — только через граф |
@@ -90,4 +93,4 @@ SQLite WAL. Деньги в TEXT. Таблицы: `snapshot`, `quote`, `type_nam
 Файлы: `Portfolio.cs`, `HaulTrip.cs`, `HaulPro.cs`, `Anomaly.cs`, `Refine.cs`, `MarketDb.Extra.cs`, `MarketDb.HaulTrip.cs`.
 Портфель (ТЗ): кандидаты с доски закупа; оптимизатор лагранж+trim; `pf_*` (в т.ч. `pf_min_volume_day`=10 — медиана объёма/сутки; `pf_max_competitors`=0 — без лимита, иначе отсев; `pf_max_relists_day`=12). Вилка как в «Крике» (`SignalRule.RealSpread`): маржа 3–100%, средняя за 1–2 дня внутри спреда, нет средней — отсев. Конкуренты — то же число, что на закупе (`price_mover` за 6 ч, иначе полоса 1%), доля = 1/(конкуренты+1), не выше `pf_max_market_share`. Конкуренты и станционный объём — только по хабам выбранного источника. `--test-portfolio`, правки аудита — `--test-audit` (`AuditSelfTest.cs`).
 Развоз «Рейс» (ТЗ `HAULING_SPEC`): подвкладка рядом с доской; `hl_*`; лоты instant/list/best из `location_quote` (полного стакана нет); глубина = touch; `best_sell_issued`/`best_buy_issued`. List: sell_post = min(ask−tick, max avg истории `hl_list_hist_days`=14, мин. best_sell хабов кроме A и B); ask старше `hl_list_max_ask_age_days`=7 — ask не якорь, остаётся min(история, те же соседи); V_B≥10, ≥3 sell, вилка≤2×, sell≤2×ask; `days_to_sell`≤горизонт; skip reject; жадный §5.2; `--test-haul`. UI: «Возраст ask», поля возраста/истории в «прочее»; меню столбцов доски не трогает рейс.
-Навигация: Закуп · Сигнал · Портфель · Развоз · Слежение · Ещё · Настройки. Последняя вкладка (и подвкладка Рейс) — в `localStorage` / hash, F5 не сбрасывает в Закуп.
+Обзор — вкладка по умолчанию. `GET /api/overview?days=7..90`: штук × средняя цена по предметам, история которых сверена сегодня или вчера; последний день отрезается, если предметов в нём меньше 85% от медианы предыдущих (`TrimPartialTail`). Навигация: Обзор · Закуп · Сигнал · Портфель · Развоз · Слежение · Ещё · Настройки. Последняя вкладка (и подвкладка Рейс) — в `localStorage` / hash, F5 не сбрасывает в Закуп.
