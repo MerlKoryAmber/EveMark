@@ -237,12 +237,12 @@ internal static class Program
             string? from, string? to, string? shipPreset, decimal? cargoM3,
             long? budget, long? maxCargoValue, string? mode, string? routeFlag,
             decimal? listHorizonDays, decimal? maxMarketShare, long? minItemProfit,
-            int? secPerJump) =>
+            int? secPerJump, int? depth) =>
         {
             var saved = await db.GetHaulSettingsAsync(ct);
             var s = MergeHaul(saved, from, to, shipPreset, cargoM3, budget, maxCargoValue, mode, routeFlag,
                 listHorizonDays, maxMarketShare, minItemProfit, secPerJump);
-            var dto = await db.BuildHaulTripsAsync(s, esi, includeRowsFor: false, null, null, ct);
+            var dto = await db.BuildHaulTripsAsync(s, esi, includeRowsFor: false, null, null, ct, depth ?? Book.MaxLevels);
             return Results.Ok(dto);
         });
         app.MapGet("/api/haul/trip", async (
@@ -250,14 +250,14 @@ internal static class Program
             string from, string to, string? shipPreset, decimal? cargoM3,
             long? budget, long? maxCargoValue, string? mode, string? routeFlag,
             decimal? listHorizonDays, decimal? maxMarketShare, long? minItemProfit,
-            int? secPerJump) =>
+            int? secPerJump, int? depth) =>
         {
             if (string.IsNullOrWhiteSpace(from) || string.IsNullOrWhiteSpace(to))
                 return Results.BadRequest(new { error = "from и to" });
             var saved = await db.GetHaulSettingsAsync(ct);
             var s = MergeHaul(saved, from, to, shipPreset, cargoM3, budget, maxCargoValue, mode, routeFlag,
                 listHorizonDays, maxMarketShare, minItemProfit, secPerJump);
-            var dto = await db.BuildHaulTripsAsync(s, esi, includeRowsFor: true, from, to, ct);
+            var dto = await db.BuildHaulTripsAsync(s, esi, includeRowsFor: true, from, to, ct, depth ?? Book.MaxLevels);
             var trip = dto.Trips.FirstOrDefault();
             if (trip is null)
                 return Results.Ok(new { dto.SnapshotTime, dto.SnapshotAgeMin, dto.Inputs, trip = (object?)null, multibuy = "", csv = "" });

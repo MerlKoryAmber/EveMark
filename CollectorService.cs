@@ -226,7 +226,9 @@ public sealed class CollectorService : BackgroundService
                                 book.BuyTouch,
                                 book.SellTouch,
                                 book.BestBuyIssued,
-                                book.BestSellIssued));
+                                book.BestSellIssued,
+                                book.SellLevels,
+                                book.BuyLevels));
                         }
 
                         if (!boardSpot || book.BestSell < minBoard)

@@ -53,7 +53,11 @@ public sealed record HaulLot(
     decimal UnitM3,
     decimal UnitProfit,
     decimal UnitSell,
-    string Mode);
+    string Mode,
+    /// <summary>Какому скупщику на B (номер уровня); -1 — свой sell.</summary>
+    int Bid = -1,
+    /// <summary>Сколько штук этому скупщику нужно сдать минимум.</summary>
+    long BidNeed = 1);
 
 public sealed record HaulBasketPick(HaulLot Lot, long Qty);
 
@@ -124,53 +128,35 @@ public static class HaulPlanner
     {
         var lots = new List<HaulLot>();
         var ai = 0;
-        var bi = 0;
         var askLeft = asksAsc.Count > 0 ? asksAsc[0].Remain : 0L;
-        var bidLeft = bidsDesc.Count > 0 ? bidsDesc[0].Remain : 0L;
-        var lotIndex = 0;
-        while (ai < asksAsc.Count && bi < bidsDesc.Count)
+        for (var bi = 0; bi < bidsDesc.Count && ai < asksAsc.Count; bi++)
         {
-            var ask = asksAsc[ai];
             var bid = bidsDesc[bi];
-            if (askLeft <= 0)
-            {
-                ai++;
-                if (ai >= asksAsc.Count)
-                    break;
-                askLeft = asksAsc[ai].Remain;
-                continue;
-            }
-
-            if (bidLeft <= 0)
-            {
-                bi++;
-                if (bi >= bidsDesc.Count)
-                    break;
-                bidLeft = bidsDesc[bi].Remain;
-                continue;
-            }
-
-            // min_volume: ордер пропускаем, если ему нельзя отдать минимум из доступного
-            var canOffer = Math.Min(askLeft, bidLeft);
-            if (bid.MinVolume > canOffer)
-            {
-                bi++;
-                if (bi >= bidsDesc.Count)
-                    break;
-                bidLeft = bidsDesc[bi].Remain;
-                continue;
-            }
-
-            var unitProfit = bid.Price * (1m - salesTax) - ask.Price;
-            if (unitProfit <= 0)
+            var net = bid.Price * (1m - salesTax);
+            // Минимальная партия набирается со всех выгодных уровней продажи; на остаток меньше минимума хватает остатка.
+            var need = Math.Max(1, Math.Min(bid.MinVolume, bid.Remain));
+            var available = 0L;
+            for (var k = ai; k < asksAsc.Count && asksAsc[k].Price < net && available < need; k++)
+                available += k == ai ? askLeft : asksAsc[k].Remain;
+            if (available == 0)
                 break;
+            if (available < need)
+                continue;
 
-            var take = canOffer;
-            if (take < 1)
-                break;
-            lots.Add(new HaulLot(typeId, lotIndex++, take, ask.Price, unitM3, unitProfit, bid.Price, "instant"));
-            askLeft -= take;
-            bidLeft -= take;
+            var bidLeft = bid.Remain;
+            while (bidLeft > 0 && ai < asksAsc.Count && asksAsc[ai].Price < net)
+            {
+                var take = Math.Min(askLeft, bidLeft);
+                if (take > 0)
+                {
+                    lots.Add(new HaulLot(typeId, lots.Count, take, asksAsc[ai].Price, unitM3, net - asksAsc[ai].Price, bid.Price, "instant", bi, need));
+                    askLeft -= take;
+                    bidLeft -= take;
+                }
+
+                if (askLeft <= 0 && ++ai < asksAsc.Count)
+                    askLeft = asksAsc[ai].Remain;
+            }
         }
 
         return lots;
@@ -388,7 +374,7 @@ public static class HaulPlanner
     public static HaulBasket OptimizeWithMinProfit(
         IReadOnlyList<HaulLot> lots, decimal cargoM3, decimal budget, long minItemProfit)
     {
-        var basket = Optimize(lots, cargoM3, budget);
+        var basket = OptimizeWholeBids(lots, cargoM3, budget);
         if (minItemProfit <= 0 || basket.Picks.Count == 0)
             return basket;
 
@@ -397,7 +383,28 @@ public static class HaulPlanner
             .Select(g => g.Key)
             .ToHashSet();
         var keptLots = lots.Where(l => byType.Contains(l.TypeId)).ToList();
-        return Optimize(keptLots, cargoM3, budget);
+        return OptimizeWholeBids(keptLots, cargoM3, budget);
+    }
+
+    /// <summary>
+    /// Трюм или бюджет могут обрезать партию ниже минимума скупщика, и сделка не пройдёт.
+    /// Такого скупщика убираем и собираем корзину заново.
+    /// </summary>
+    public static HaulBasket OptimizeWholeBids(IReadOnlyList<HaulLot> lots, decimal cargoM3, decimal budget)
+    {
+        while (true)
+        {
+            var basket = Optimize(lots, cargoM3, budget);
+            var broken = basket.Picks
+                .Where(p => p.Lot.Bid >= 0)
+                .GroupBy(p => (p.Lot.TypeId, p.Lot.Bid))
+                .Where(g => g.Sum(p => p.Qty) < g.First().Lot.BidNeed)
+                .Select(g => g.Key)
+                .ToHashSet();
+            if (broken.Count == 0)
+                return basket;
+            lots = lots.Where(l => !broken.Contains((l.TypeId, l.Bid))).ToList();
+        }
     }
 
     private static decimal DensityDominant(HaulLot l, decimal m, decimal b)
@@ -549,8 +556,10 @@ public static class HaulSelfTest
     public static string Run()
     {
         var fails = new List<string>();
+        var count = 0;
         void Check(string name, bool ok, string detail)
         {
+            count++;
             if (!ok)
                 fails.Add(name + ": " + detail);
         }
@@ -685,6 +694,48 @@ public static class HaulSelfTest
             Check("2ptr", units == 4 && profit == 100, $"u={units} p={profit}");
         }
 
+        // глубина: дешёвые штуки, потом дороже, пока выгодно; дальние уровни не трогаем
+        {
+            var lots = HaulPlanner.BuildInstantLots(1, 1, 0,
+                [new BookLevel(100, 10), new BookLevel(110, 10), new BookLevel(140, 10)],
+                [new BookLevel(150, 12), new BookLevel(130, 100)]);
+            var units = lots.Sum(l => l.UnitsMax);
+            var profit = lots.Sum(l => l.UnitProfit * l.UnitsMax);
+            // 10×50 + 2×40 + 8×20 = 740; 140 против 130 — убыток
+            Check("depth", units == 20 && profit == 740, $"u={units} p={profit}");
+            Check("depth_tax", HaulPlanner.BuildInstantLots(1, 1, 0.05m, [new BookLevel(100, 5)], [new BookLevel(105, 5)]).Count == 0,
+                "после налога 99.75 < 100");
+        }
+
+        // минимум скупщика: собирается с нескольких уровней, но не режется трюмом
+        {
+            IReadOnlyList<BookLevel> asks = [new BookLevel(100, 6), new BookLevel(110, 6)];
+            IReadOnlyList<BookLevel> bids = [new BookLevel(200, 50, 10), new BookLevel(150, 50)];
+            var lots = HaulPlanner.BuildInstantLots(1, 1, 0, asks, bids);
+            Check("min_across", lots.Sum(l => l.UnitsMax) == 12 && lots.All(l => l.UnitSell == 200), $"u={lots.Sum(l => l.UnitsMax)}");
+            var fits = HaulPlanner.OptimizeWholeBids(lots, 10, decimal.MaxValue);
+            Check("min_fits", fits.Picks.Sum(p => p.Qty) == 10, $"q={fits.Picks.Sum(p => p.Qty)}");
+            var cut = HaulPlanner.OptimizeWholeBids(lots, 9, decimal.MaxValue);
+            Check("min_cut", cut.Picks.Count == 0, $"9 штук при минимуме 10: q={cut.Picks.Sum(p => p.Qty)}");
+            var rest = HaulPlanner.BuildInstantLots(1, 1, 0, asks, [new BookLevel(200, 4, 10)]);
+            Check("min_rest", rest.Sum(l => l.UnitsMax) == 4, "остаток меньше минимума принимается целиком");
+        }
+
+        // уровни книги: 10 лучших, разные минимумы не складываются
+        {
+            var book = new Book();
+            for (var i = 0; i < 15; i++)
+                book.Add(false, 100 + i, 1);
+            book.Add(false, 100, 4);
+            book.Add(true, 90, 10, minVolume: 5);
+            book.Add(true, 90, 20);
+            book.Add(true, 95, 1);
+            book.Finish(levels: true);
+            Check("levels", book.SellLevels.Count == 10 && book.SellLevels[0] == new BookLevel(100, 5)
+                && book.BuyLevels.SequenceEqual([new BookLevel(95, 1), new BookLevel(90, 20), new BookLevel(90, 10, 5)]),
+                string.Join(' ', book.BuyLevels));
+        }
+
         // determinism
         {
             var lots = new[]
@@ -700,7 +751,7 @@ public static class HaulSelfTest
         }
 
         return fails.Count == 0
-            ? "OK haul " + 12
+            ? "OK haul " + count.ToString(CultureInfo.InvariantCulture)
             : "FAIL\n" + string.Join("\n", fails);
     }
 }

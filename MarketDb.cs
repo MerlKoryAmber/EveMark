@@ -327,6 +327,16 @@ public sealed partial class MarketDb
                     sell_touch INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY (snapshot_id, type_id, location_id)
                 );
+                CREATE TABLE IF NOT EXISTS book_level (
+                    location_id INTEGER NOT NULL,
+                    type_id INTEGER NOT NULL,
+                    is_buy INTEGER NOT NULL,
+                    level INTEGER NOT NULL,
+                    price TEXT NOT NULL,
+                    volume INTEGER NOT NULL,
+                    min_volume INTEGER NOT NULL DEFAULT 1,
+                    PRIMARY KEY (location_id, type_id, is_buy, level)
+                ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS route_cache (
                     from_system INTEGER NOT NULL,
                     to_system INTEGER NOT NULL,
@@ -686,6 +696,8 @@ public sealed partial class MarketDb
                 lBsi.Value = row.BestSellIssued is null ? DBNull.Value : Stamp(row.BestSellIssued.Value);
                 await loc.ExecuteNonQueryAsync(ct);
             }
+
+            await ReplaceBookLevelsAsync(conn, (SqliteTransaction)tx, id, locationRows, ct);
 
             await using var touch = conn.CreateCommand();
             touch.Transaction = (SqliteTransaction)tx;
@@ -2497,7 +2509,9 @@ public sealed record LocationQuoteInsert(
     long BuyTouch,
     long SellTouch,
     DateTime? BestBuyIssued = null,
-    DateTime? BestSellIssued = null);
+    DateTime? BestSellIssued = null,
+    IReadOnlyList<BookLevel>? SellLevels = null,
+    IReadOnlyList<BookLevel>? BuyLevels = null);
 
 public sealed record HistoryNeed(int RegionId, int TypeId);
 

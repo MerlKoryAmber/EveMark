@@ -94,7 +94,8 @@ public sealed partial class MarketDb
         bool includeRowsFor,
         string? onlyFrom,
         string? onlyTo,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        int depth = Book.MaxLevels)
     {
         await EnsureHaulTablesAsync(ct);
         return await WithAsync(async conn =>
@@ -115,14 +116,10 @@ public sealed partial class MarketDb
             if (DateTime.TryParse(takenAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var taken))
                 ageMin = (int)Math.Max(0, (DateTime.UtcNow - taken.ToUniversalTime()).TotalMinutes);
 
-            var metas = await LoadMetasAsync(conn, ct);
-            var books = await LoadHubBooksAsync(conn, snapshotId, metas, ct);
+            var (books, levels, volumes, names, volDay, histCap) = // только чтение: общий кэш
+                await LoadTripMarketAsync(conn, snapshotId, depth, settings.ListHistDays, ct);
             var hubBestSell = BuildHubBestSellIndex(books);
-            var volumes = await LoadTypeVolumesAsync(conn, ct);
-            var names = await LoadTypeNamesAsync(conn, ct);
             var skipTypes = await LoadHaulSkipTypesAsync(conn, ct);
-            var volDay = await LoadVolumeMedian7Async(conn, ct);
-            var histCap = await LoadHistoryAvgCapAsync(conn, settings.ListHistDays, ct);
             var utcNow = DateTime.UtcNow;
             var gankNames = ParseGankNames(settings.GankSystems);
             var gankIds = GankSystems.Names
@@ -187,15 +184,15 @@ public sealed partial class MarketDb
                         var qList = HaulPlanner.ListMarketOk(vB, toBook.SellOrders, toBook.BestSell, toBook.BestBuy)
                             ? HaulPlanner.ListQtyMax(vB, competitors, settings.ListHorizonDays, settings.MaxMarketShare)
                             : 0L;
-                        // глубина у лучшей цены — sell_touch/buy_touch (как на доске), не весь sell_volume
+                        // нет уровней этого снимка — глубина у лучшей цены, sell_touch/buy_touch (как на доске)
                         var askRemain = fromBook.SellTouch > 0 ? fromBook.SellTouch : fromBook.SellVolume;
                         var bidRemain = toBook.BuyTouch > 0 ? toBook.BuyTouch : toBook.BuyVolume;
-                        var asks = askRemain > 0
-                            ? new[] { new BookLevel(fromBook.BestSell, askRemain) }
-                            : Array.Empty<BookLevel>();
-                        var bids = toBook.BestBuy is decimal bid && bid > 0 && bidRemain > 0
-                            ? new[] { new BookLevel(bid, bidRemain) }
-                            : Array.Empty<BookLevel>();
+                        IReadOnlyList<BookLevel> asks = levels.TryGetValue((fromBook.Meta.LocationId, typeId, false), out var askLevels)
+                            ? askLevels
+                            : askRemain > 0 ? [new BookLevel(fromBook.BestSell, askRemain)] : [];
+                        IReadOnlyList<BookLevel> bids = levels.TryGetValue((toBook.Meta.LocationId, typeId, true), out var bidLevels)
+                            ? bidLevels
+                            : toBook.BestBuy is decimal bid && bid > 0 && bidRemain > 0 ? [new BookLevel(bid, bidRemain)] : [];
                         decimal? hist = histAvg > 0 ? histAvg : null;
                         IReadOnlyList<HaulLot> built = mode switch
                         {
@@ -247,6 +244,37 @@ public sealed partial class MarketDb
 
             return new HaulTripsDto(takenAt, ageMin, Inputs(settings), trips);
         }, ct);
+    }
+
+    private sealed record TripMarket(
+        Dictionary<string, Dictionary<int, HubBook>> Books,
+        Dictionary<(long LocationId, int TypeId, bool IsBuy), List<BookLevel>> Levels,
+        Dictionary<int, decimal> Volumes,
+        Dictionary<int, string> Names,
+        Dictionary<(int TypeId, int RegionId), long> VolumeDay,
+        Dictionary<(int TypeId, int RegionId), decimal> HistoryCap);
+
+    private ((long Snapshot, int Depth, int HistDays) Key, DateTime At, TripMarket Data)? _tripMarket;
+
+    /// <summary>
+    /// Рынок для рейса, общий для всех лимитов формы: читать его заново на каждую правку поля — секунды.
+    /// 10 минут — чтобы подхватить историю и имена, докачанные после снимка. Чёрный список сюда не входит.
+    /// </summary>
+    private async Task<TripMarket> LoadTripMarketAsync(
+        SqliteConnection conn, long snapshotId, int depth, int histDays, CancellationToken ct)
+    {
+        var key = (snapshotId, depth, histDays);
+        if (_tripMarket is { } hit && hit.Key == key && DateTime.UtcNow - hit.At < TimeSpan.FromMinutes(10))
+            return hit.Data;
+        var data = new TripMarket(
+            await LoadHubBooksAsync(conn, snapshotId, await LoadMetasAsync(conn, ct), ct),
+            await LoadBookLevelsAsync(conn, snapshotId, depth, ct),
+            await LoadTypeVolumesAsync(conn, ct),
+            await LoadTypeNamesAsync(conn, ct),
+            await LoadVolumeMedian7Async(conn, ct),
+            await LoadHistoryAvgCapAsync(conn, histDays, ct));
+        _tripMarket = (key, DateTime.UtcNow, data);
+        return data;
     }
 
     private static object Inputs(HaulSettings s) => new

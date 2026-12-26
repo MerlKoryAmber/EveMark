@@ -6,7 +6,13 @@ namespace JitaWatch;
 public sealed class Book
 {
     private const decimal Band = 0.01m;
-    private readonly List<(bool IsBuy, decimal Price, long Volume, DateTime? Issued)> _orders = [];
+    /// <summary>Сколько уровней стакана хранить с каждой стороны (для рейса).</summary>
+    public const int MaxLevels = 10;
+    private readonly List<(bool IsBuy, decimal Price, long Volume, DateTime? Issued, long MinVolume)> _orders = [];
+
+    /// <summary>Уровни стакана от лучшей цены; пусто, если <see cref="Finish"/> вызван без них.</summary>
+    public IReadOnlyList<BookLevel> SellLevels { get; private set; } = [];
+    public IReadOnlyList<BookLevel> BuyLevels { get; private set; } = [];
 
     public decimal? BestBuy { get; private set; }
     public decimal BestSell { get; private set; }
@@ -22,17 +28,17 @@ public sealed class Book
     /// <summary>Самый старый issued среди ордеров ровно по best sell (UTC).</summary>
     public DateTime? BestSellIssued { get; private set; }
 
-    public void Add(bool isBuy, decimal price, long volume, long orderId = 0, DateTime? issued = null)
+    public void Add(bool isBuy, decimal price, long volume, long orderId = 0, DateTime? issued = null, long minVolume = 1)
     {
         if (price <= 0 || volume <= 0)
             return;
-        _orders.Add((isBuy, price, volume, issued));
+        _orders.Add((isBuy, price, volume, issued, Math.Max(1, minVolume)));
         _ = orderId;
     }
 
-    public void Finish()
+    public void Finish(bool levels = false)
     {
-        foreach (var (isBuy, price, _, _) in _orders)
+        foreach (var (isBuy, price, _, _, _) in _orders)
         {
             if (isBuy)
             {
@@ -46,7 +52,7 @@ public sealed class Book
             }
         }
 
-        foreach (var (isBuy, price, volume, issued) in _orders)
+        foreach (var (isBuy, price, volume, issued, _) in _orders)
         {
             if (isBuy && BestBuy is decimal buy && price >= buy * (1m - Band))
             {
@@ -73,7 +79,26 @@ public sealed class Book
             }
         }
 
+        if (levels)
+        {
+            SellLevels = Levels(false);
+            BuyLevels = Levels(true);
+        }
+
         _orders.Clear();
+    }
+
+    /// <summary>Скупщики с разной минимальной партией по одной цене — разные уровни: складывать их нельзя.</summary>
+    private List<BookLevel> Levels(bool isBuy)
+    {
+        var grouped = _orders
+            .Where(o => o.IsBuy == isBuy)
+            .GroupBy(o => (o.Price, Min: isBuy ? o.MinVolume : 1L))
+            .Select(g => new BookLevel(g.Key.Price, g.Sum(o => o.Volume), g.Key.Min));
+        var ordered = isBuy
+            ? grouped.OrderByDescending(l => l.Price).ThenBy(l => l.MinVolume)
+            : grouped.OrderBy(l => l.Price).ThenBy(l => l.MinVolume);
+        return ordered.Take(MaxLevels).ToList();
     }
 }
 
@@ -150,7 +175,7 @@ public sealed class EsiClient
                 if (!string.IsNullOrWhiteSpace(order.Issued)
                     && DateTime.TryParse(order.Issued, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var issuedAt))
                     issued = issuedAt.ToUniversalTime();
-                book.Add(order.IsBuyOrder, order.Price, order.VolumeRemain, order.OrderId, issued);
+                book.Add(order.IsBuyOrder, order.Price, order.VolumeRemain, order.OrderId, issued, order.MinVolume);
             }
 
             progress($"{regionLabel}, страница {page} из {pages}");
@@ -158,10 +183,13 @@ public sealed class EsiClient
         }
         while (page <= pages);
 
-        foreach (var books in byLocation.Values)
+        foreach (var (locationId, books) in byLocation)
         {
+            // Уровни — только станциям, которые могут попасть в развоз: хабы и NPC-станции The Forge (Perimeter).
+            var levels = TradeHubs.NpcByLocation(locationId) is not null
+                || (regionId == TradeHubs.ForgeRegionId && locationId <= int.MaxValue);
             foreach (var book in books.Values)
-                book.Finish();
+                book.Finish(levels);
         }
 
         _log.LogInformation("Ордера {Region}: локаций {Loc}, типов {Types}",
@@ -529,6 +557,9 @@ public sealed class EsiClient
 
         [JsonPropertyName("volume_remain")]
         public long VolumeRemain { get; set; }
+
+        [JsonPropertyName("min_volume")]
+        public long MinVolume { get; set; } = 1;
 
         [JsonPropertyName("issued")]
         public string? Issued { get; set; }
