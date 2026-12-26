@@ -38,6 +38,8 @@ public sealed record BoardRow
     public long? StationVolume24h { get; init; }
     public long? StationBuyFilled24h { get; init; }
     public long? StationSellFilled24h { get; init; }
+    /// <summary>Рабочих дней из последних семи, см. <see cref="SignalRule.MinWorkedDays"/>. null — нет истории.</summary>
+    public int? WorkedDays { get; init; }
     public bool Watched { get; init; }
     /// <summary>Штук в сутки на станции по слежению, верхняя граница. null — наблюдали меньше суток.</summary>
     public long? StationDay { get; init; }
@@ -82,8 +84,19 @@ public sealed class SignalDto
 
 public static class SignalRule
 {
-    public const int MinSnapshots = 6;
-    public const int MinHours = 6;
+    /// <summary>Вилка должна быть хотя бы в двух снимках за окно. Час жизни больше не порог: проверка на прошлом разницы не нашла.</summary>
+    public const int MinSnapshots = 2;
+    /// <summary>
+    /// Рабочих дней из последних <see cref="WorkedWindow"/>: сделки доходили и до нынешней покупки, и до продажи.
+    /// На снимках 11.10–26.12.2026 обе цены исполнились бы завтра в 15% случаев при 0 дней и в 42% при 5–7.
+    /// </summary>
+    public const int MinWorkedDays = 3;
+    public const int WorkedWindow = 7;
+    /// <summary>Лучшая цена за день сдвигается на шаг-другой: точного касания ждать нельзя.</summary>
+    public const double PriceNear = 0.01;
+
+    public static bool Worked(double low, double high, double buy, double sell) =>
+        low <= buy * (1 + PriceNear) && high >= sell * (1 - PriceNear);
     /// <summary>Макс. простой между снимками живой вилки на закупе (рестарт софта), дальше серия «Часов» рвётся.</summary>
     public static readonly TimeSpan MaxHoursGap = TimeSpan.FromHours(3);
     /// <summary>Сигнал: скользящее окно для часов / раннего баннера / средней. Простой ПК внутри окна серию не рвёт.</summary>
@@ -93,7 +106,7 @@ public static class SignalRule
     public const decimal MinMarginFrac = 0.03m;
     public const decimal MaxMarginFrac = 1m;
     public const long MinDailyVolume = 10;
-    public const decimal MinDailyIsk = 10_000_000m;
+    public const decimal MinDailyIsk = 3_000_000m;
     public const long MinTouch = 2;
     public const int MinMoves = 3;
 
@@ -234,7 +247,8 @@ public sealed record ColumnFilter(
     NumRange Capital,
     NumRange Days,
     NumRange DailyRoi,
-    NumRange NetMarginIsk = default);
+    NumRange NetMarginIsk = default,
+    NumRange WorkedDays = default);
 
 public sealed partial class MarketDb
 {
@@ -1527,10 +1541,11 @@ public sealed partial class MarketDb
         var from30 = today.AddDays(-30).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var history = new Dictionary<int, Hist>();
         var histWindows = new Dictionary<int, List<(string Day, long Vol, decimal Avg)>>();
+        var ranges = new Dictionary<int, List<(double Low, double High)>>();
         await using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = """
-                SELECT type_id, day, volume, average
+                SELECT type_id, day, volume, average, CAST(lowest AS REAL), CAST(highest AS REAL)
                 FROM daily_history
                 WHERE region_id = $forge AND day < $today AND day >= $from30
                 ORDER BY type_id, day
@@ -1549,9 +1564,11 @@ public sealed partial class MarketDb
                 {
                     list = [];
                     histWindows[typeId] = list;
+                    ranges[typeId] = [];
                 }
 
                 list.Add((day, vol, avg));
+                ranges[typeId].Add((reader.GetDouble(4), reader.GetDouble(5)));
             }
         }
 
@@ -1681,6 +1698,9 @@ public sealed partial class MarketDb
                 StationVolume24h = stationTotal,
                 StationBuyFilled24h = stationBuy,
                 StationSellFilled24h = stationSell,
+                WorkedDays = ranges.TryGetValue(quote.TypeId, out var days)
+                    ? days.TakeLast(SignalRule.WorkedWindow).Count(d => SignalRule.Worked(d.Low, d.High, (double)buy, (double)quote.BestSell))
+                    : null,
                 Watched = watchedTypes.Contains(quote.TypeId),
                 StationDay = station is not null && station.Hours >= WatchCoverage.MinHours ? station.HighDay : null,
                 Hours = 0,
@@ -2017,6 +2037,7 @@ public sealed partial class MarketDb
             "captureShare" => a.CaptureShare is null,
             "stationVolume24h" => a.StationVolume24h is null,
             "netMarginIsk" => a.NetMarginIsk is null,
+            "workedDays" => a.WorkedDays is null,
             _ => null
         };
         if (missing is null)
@@ -2034,6 +2055,7 @@ public sealed partial class MarketDb
             "captureShare" => b.CaptureShare is null,
             "stationVolume24h" => b.StationVolume24h is null,
             "netMarginIsk" => b.NetMarginIsk is null,
+            "workedDays" => b.WorkedDays is null,
             _ => b.DailyIsk is null
         };
         if (missing == other)
@@ -2069,6 +2091,8 @@ public sealed partial class MarketDb
         "captureShare" => Nullable.Compare(a.CaptureShare, b.CaptureShare),
         "stationVolume24h" => Nullable.Compare(a.StationVolume24h, b.StationVolume24h),
         "netMarginIsk" => Nullable.Compare(a.NetMarginIsk, b.NetMarginIsk),
+        // дней всего восемь значений: внутри одного — по оценке
+        "workedDays" => (a.WorkedDays ?? 0, a.DailyIsk ?? 0).CompareTo((b.WorkedDays ?? 0, b.DailyIsk ?? 0)),
         "average" => Nullable.Compare(a.Average, b.Average),
         "buyMoves" => a.BuyMoves.CompareTo(b.BuyMoves),
         "sellMoves" => a.SellMoves.CompareTo(b.SellMoves),
@@ -2083,7 +2107,7 @@ public sealed partial class MarketDb
             or "dailyVolume" or "dailyIsk" or "hours" or "buyVolume" or "sellVolume"
             or "average" or "buyMoves" or "sellMoves" or "marginThen" or "thin"
             or "buyTouch" or "sellTouch" or "relists" or "capital" or "days" or "dailyRoi"
-            or "competitors" or "captureShare" or "stationVolume24h" or "netMarginIsk" => sort,
+            or "competitors" or "captureShare" or "stationVolume24h" or "netMarginIsk" or "workedDays" => sort,
         _ => "dailyIsk"
     };
 
@@ -2098,6 +2122,7 @@ public sealed partial class MarketDb
             && filter.DailyIsk.Fits(row.DailyIsk)
             && filter.Hours.Fits(row.Hours)
             && filter.NetMarginIsk.Fits(row.NetMarginIsk)
+            && filter.WorkedDays.Fits(row.WorkedDays)
             && filter.BuyVolume.Fits(row.BuyVolume)
             && filter.SellVolume.Fits(row.SellVolume)
             && filter.BuyTouch.Fits(row.BuyTouch)
@@ -2389,13 +2414,12 @@ public sealed partial class MarketDb
 
     private static bool InSection(BoardRow row, string section) => section switch
     {
-        "off" => row.Hours >= SignalRule.MinHours
-            && row.DailyIsk >= SignalRule.MinDailyIsk
+        "off" => row.DailyIsk >= SignalRule.MinDailyIsk
             && row.Average is decimal average
             && (average < row.BestBuy || average > row.BestSell),
         "churn" => row.BuyMoves >= SignalRule.MinMoves || row.SellMoves >= SignalRule.MinMoves,
         "squeeze" => row.MarginThen is not null,
-        _ => row.Hours >= SignalRule.MinHours
+        _ => row.WorkedDays >= SignalRule.MinWorkedDays
             && row.DailyIsk >= SignalRule.MinDailyIsk
             && row.Average is decimal inside
             && inside >= row.BestBuy
@@ -2426,7 +2450,7 @@ public sealed partial class MarketDb
             : "Сжатия нет. Маржа не падает три часа подряд.",
         _ => shout
             ? "Есть шанс заработать. Иди покупай."
-            : "Пока тихо. Нет спреда, который держится в окне 48 ч, даёт объём и сидит вокруг средней за 1–2 дня."
+            : "Пока тихо. Нет вилки, по обеим ценам которой на прошлой неделе торговали хотя бы три дня."
     };
 
     private static string ThinSide(long buy, long sell)

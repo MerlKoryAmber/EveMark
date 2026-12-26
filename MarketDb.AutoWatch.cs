@@ -37,7 +37,8 @@ public sealed partial class MarketDb
             var portfolio = PortfolioBuilder.Candidates(settings, sourced, fees.BrokerFee).List
                 .OrderByDescending(c => c.ProfitMax).ThenBy(c => c.TypeId).Select(c => c.TypeId).ToList();
             var board = sourced
-                .Where(s => SignalRule.RealSpread(s.Row) && s.Row.DailyVolume >= SignalRule.MinDailyVolume)
+                .Where(s => SignalRule.RealSpread(s.Row) && s.Row.DailyVolume >= SignalRule.MinDailyVolume
+                    && s.Row.WorkedDays >= SignalRule.MinWorkedDays)
                 .OrderByDescending(s => s.Row.DailyIsk ?? 0).ThenBy(s => s.Row.TypeId)
                 .Select(s => s.Row.TypeId).Distinct().ToList();
             wanted = AutoWatch.Rank(portfolio, board, (limit + 1) / 2);

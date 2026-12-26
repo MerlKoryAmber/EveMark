@@ -69,7 +69,8 @@ public sealed record PortfolioCandidate(
     decimal RelistCostDay,
     decimal RelistCostUnitDay,
     decimal HorizonDays,
-    bool StationVolume)
+    bool StationVolume,
+    int WorkedDays)
 {
     /// <summary>Прибыль/сутки для партии q: и маржа, и перестановки считаются от этой партии.</summary>
     public decimal ProfitDay(long q) => Margin * Math.Min(UnitsDay, q / HorizonDays) - RelistCostUnitDay * q;
@@ -99,7 +100,8 @@ public sealed record PortfolioRow(
     int Hours,
     bool Partial,
     /// <summary>Объём измерен на станции; иначе — медиана региона.</summary>
-    [property: JsonPropertyName("station_volume")] bool StationVolume);
+    [property: JsonPropertyName("station_volume")] bool StationVolume,
+    [property: JsonPropertyName("worked_days")] int WorkedDays);
 
 public sealed record PortfolioTotals(
     int Positions,
@@ -117,6 +119,7 @@ public sealed record PortfolioRejected(
     [property: JsonPropertyName("low_profit")] int LowProfit,
     [property: JsonPropertyName("high_competitors")] int HighCompetitors,
     [property: JsonPropertyName("unreal_spread")] int UnrealSpread,
+    [property: JsonPropertyName("few_days")] int FewDays,
     int Excluded,
     int Dedup);
 
@@ -157,6 +160,7 @@ public static class PortfolioBuilder
         var lowProfit = 0;
         var highCompetitors = 0;
         var unrealSpread = 0;
+        var fewDays = 0;
         var excluded = 0;
 
         foreach (var (row, loc) in sourced)
@@ -209,6 +213,12 @@ public static class PortfolioBuilder
                 continue;
             }
 
+            if (row.WorkedDays is not >= SignalRule.MinWorkedDays)
+            {
+                fewDays++;
+                continue;
+            }
+
             var cand = BuildCandidate(row, loc, settings, brokerFee, v.Value, row.StationDay is not null);
             if (cand is null)
             {
@@ -247,7 +257,7 @@ public static class PortfolioBuilder
         }
 
         return (byType.Values.ToList(), new PortfolioRejected(
-            noMargin, lowHours, lowVolume, lowProfit, highCompetitors, unrealSpread, excluded, dedupDropped));
+            noMargin, lowHours, lowVolume, lowProfit, highCompetitors, unrealSpread, fewDays, excluded, dedupDropped));
     }
 
     public static PortfolioResponse Build(
@@ -332,7 +342,7 @@ public static class PortfolioBuilder
             row.TypeId, row.Name, location, b, s, m, row.MarginFrac, volumeDay, row.Hours,
             row.BuyOrders, row.SellOrders, row.BuyMoves, row.SellMoves,
             capMax, 0, 0, qMax, u, share, competitors,
-            Math.Max(buyRelists, sellRelists), unitCost * qMax, unitCost, horizon, stationVolume);
+            Math.Max(buyRelists, sellRelists), unitCost * qMax, unitCost, horizon, stationVolume, row.WorkedDays ?? 0);
         var profitMax = cand.ProfitDay(qMax);
         return profitMax <= 0 ? null : cand with { ProfitMax = profitMax, Rate = profitMax / capMax };
     }
@@ -496,7 +506,7 @@ public static class PortfolioBuilder
             s.Share * 100m, unitsDay, s.RelistsDay, s.RelistCostUnitDay * q, profit,
             cap > 0 ? profit / cap * 100m : 0,
             unitsDay > 0 ? q / unitsDay : 0,
-            s.Hours, partial, s.StationVolume);
+            s.Hours, partial, s.StationVolume, s.WorkedDays);
     }
 }
 

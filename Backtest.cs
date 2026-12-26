@@ -50,9 +50,6 @@ public static class Backtest
 
     private sealed record Open(DateTime At, int TypeId, Quote Quote, double Margin, int Hours, double DailyIsk, double Place, int WorkedDays);
 
-    /// <summary>Лучшая цена за день сдвигается на шаг-другой: точного касания ждать нельзя.</summary>
-    private const double Near = 0.01;
-
     public sealed class Engine(double salesTax, double brokerFee, IReadOnlyDictionary<int, Bar[]> history)
     {
         private readonly Dictionary<int, List<DateTime>> _live = [];
@@ -120,10 +117,8 @@ public static class Backtest
                 run.Count == 0 ? 0 : (int)(at - run[0]).TotalHours,
                 Margin(q.Buy, q.Sell) * Math.Min(take, Math.Min(q.BuyVolume, q.SellVolume)),
                 (average - q.Buy) / (q.Sell - q.Buy),
-                past.Count(b => Reached(b, q)));
+                past.Count(b => SignalRule.Worked(b.Low, b.High, q.Buy, q.Sell)));
         }
-
-        private static bool Reached(Bar bar, Quote q) => bar.Low <= q.Buy * (1 + Near) && bar.High >= q.Sell * (1 - Near);
 
         private void Close(DateTime at, IReadOnlyDictionary<int, Quote> quotes)
         {
@@ -140,8 +135,8 @@ public static class Backtest
                     {
                         if (bar.Day != next)
                             continue;
-                        bought = bar.Low <= o.Quote.Buy * (1 + Near);
-                        sold = bar.High >= o.Quote.Sell * (1 - Near);
+                        bought = bar.Low <= o.Quote.Buy * (1 + SignalRule.PriceNear);
+                        sold = bar.High >= o.Quote.Sell * (1 - SignalRule.PriceNear);
                     }
 
                     Samples.Add(new Sample(o.Margin, o.Hours, o.DailyIsk, o.Place, o.WorkedDays,
@@ -157,8 +152,11 @@ public static class Backtest
 
     public static IReadOnlyList<BacktestTable> Tables(IReadOnlyList<Sample> all)
     {
-        bool Hours(Sample s) => s.Hours >= SignalRule.MinHours;
+        bool Days(Sample s) => s.WorkedDays >= SignalRule.MinWorkedDays;
         bool Isk(Sample s) => s.DailyIsk >= (double)SignalRule.MinDailyIsk;
+        bool Shout(Sample s) => Days(s) && Isk(s) && s.Inside;
+        // пороги до 26.12.2026 — для сравнения
+        bool Before(Sample s) => s.Hours >= 6 && s.DailyIsk >= 1e7 && s.Inside;
         BacktestTable Split(string title, Func<Sample, bool> gate, Func<Sample, double> key, params (string Name, double From, double To)[] bands)
         {
             var pool = all.Where(gate).ToList();
@@ -169,21 +167,22 @@ public static class Backtest
         [
             new BacktestTable("Итог",
             [
-                Row("Крик", all.Where(s => Hours(s) && Isk(s) && s.Inside).ToList()),
-                Row("Мимо цены", all.Where(s => Hours(s) && Isk(s) && !s.Inside).ToList()),
-                Row("Прочие вилки 3–100%", all.Where(s => !Hours(s) || !Isk(s)).ToList())
+                Row("Крик", all.Where(Shout).ToList()),
+                Row("Крик по старым порогам", all.Where(Before).ToList()),
+                Row("Мимо цены", all.Where(s => Isk(s) && !s.Inside).ToList()),
+                Row("Все вилки 3–100%", all)
             ]),
-            Split("Крик по марже", s => Hours(s) && Isk(s) && s.Inside, s => s.Margin,
+            Split("Крик по марже", Shout, s => s.Margin,
                 ("3–5%", 0.03, 0.05), ("5–10%", 0.05, 0.10), ("10–20%", 0.10, 0.20), ("20–50%", 0.20, 0.50), ("50–100%", 0.50, 1.01)),
-            Split("Крик по месту средней цены в спреде", s => Hours(s) && Isk(s) && s.Inside, s => s.Place,
+            Split("Крик по месту средней цены в спреде", Shout, s => s.Place,
                 ("у покупки, до 20%", 0, 0.2), ("20–40%", 0.2, 0.4), ("40–60%", 0.4, 0.6), ("60–80%", 0.6, 0.8), ("у продажи, от 80%", 0.8, 1.01)),
-            Split("Крик по прошлой неделе: дней, когда сделки доходили до обеих цен", s => Hours(s) && Isk(s) && s.Inside, s => s.WorkedDays,
+            Split("По рабочим дням из семи (остальное как в Крике)", s => Isk(s) && s.Inside, s => s.WorkedDays,
                 ("ни одного", 0, 1), ("1–2 дня", 1, 3), ("3–4 дня", 3, 5), ("5–7 дней", 5, 8)),
-            Split("Все вилки 3–100% по прошлой неделе", _ => true, s => s.WorkedDays,
+            Split("Все вилки 3–100% по рабочим дням", _ => true, s => s.WorkedDays,
                 ("ни одного", 0, 1), ("1–2 дня", 1, 3), ("3–4 дня", 3, 5), ("5–7 дней", 5, 8)),
-            Split("По часам жизни (остальное как в Крике)", s => Isk(s) && s.Inside, s => s.Hours,
+            Split("Крик по часам жизни", Shout, s => s.Hours,
                 ("меньше 6 ч", 0, 6), ("6–12 ч", 6, 12), ("12–24 ч", 12, 24), ("24–48 ч", 24, 49)),
-            Split("По оценке в сутки (остальное как в Крике)", s => Hours(s) && s.Inside, s => s.DailyIsk,
+            Split("По оценке в сутки (остальное как в Крике)", s => Days(s) && s.Inside, s => s.DailyIsk,
                 ("до 3 млн", double.MinValue, 3e6), ("3–10 млн", 3e6, 1e7), ("10–30 млн", 1e7, 3e7), ("30–100 млн", 3e7, 1e8), ("от 100 млн", 1e8, double.MaxValue))
         ];
     }

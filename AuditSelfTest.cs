@@ -55,7 +55,7 @@ public static class AuditSelfTest
         Check("spread-wide", !SignalRule.RealSpread(real with { MarginFrac = 2.76m }), "276% прошло");
         Check("spread-outside", !SignalRule.RealSpread(real with { Average = 13_000_000m }), "средняя вне спреда прошла");
         Check("spread-no-average", !SignalRule.RealSpread(real with { Average = null }), "без средней прошла");
-        var live = real with { DailyVolume = 100, BuyVolume = 9, SellVolume = 9 };
+        var live = real with { DailyVolume = 100, BuyVolume = 9, SellVolume = 9, WorkedDays = 3 };
         var mixed = PortfolioBuilder.Build(set with { MinVolumeDay = 1 },
             [(live, "jita"), (live with { TypeId = 2, MarginFrac = 2.76m }, "jita")], 0.015m, null);
         Check("spread-portfolio", mixed.Rows.Count == 1 && mixed.RejectedCount.UnrealSpread == 1,
@@ -65,6 +65,12 @@ public static class AuditSelfTest
         List<OverviewDay> Turn(params int[] types) => types.Select((n, i) => new OverviewDay($"2026-01-{i + 1:00}", n, n, n)).ToList();
         Check("overview-partial", MarketDb.TrimPartialTail(Turn(100, 98, 101, 99, 40)).Count == 4, "неполный день остался");
         Check("overview-weekend", MarketDb.TrimPartialTail(Turn(100, 98, 101, 99, 90)).Count == 5, "обычный день отрезан");
+
+        var idle = PortfolioBuilder.Build(set with { MinVolumeDay = 1 },
+            [(live with { WorkedDays = 2 }, "jita"), (live with { TypeId = 2, WorkedDays = null }, "jita")], 0.015m, null);
+        Check("worked-portfolio", idle.Rows.Count == 0 && idle.RejectedCount.FewDays == 2, $"rows={idle.Rows.Count} few={idle.RejectedCount.FewDays}");
+        Check("worked-day", SignalRule.Worked(100.9, 198.1, 100, 200) && !SignalRule.Worked(101.1, 200, 100, 200) && !SignalRule.Worked(100, 197.9, 100, 200),
+            "допуск 1% с обеих сторон");
 
         // Часовые снимки: 4 шага, buy менялся 2 раза, sell 0; пара через ночь не считается.
         var t0 = new DateTime(2026, 1, 2, 12, 0, 0, DateTimeKind.Utc);
@@ -88,7 +94,7 @@ public static class AuditSelfTest
         Check("anomaly-volume", Anomaly.IsSuspicious(row, [.. hist, ("21", 900L, 11_000_000m)]), "объём");
 
         // Портфель: измеренная станция ограничивает объём региона, но не поднимает его.
-        var vol = real with { DailyVolume = 100, BuyVolume = 9, SellVolume = 9 };
+        var vol = live;
         (long Volume, bool Station) Take(long? station)
         {
             var got = PortfolioBuilder.Candidates(set with { MinVolumeDay = 1 }, [(vol with { StationDay = station }, "jita")], 0.015m).List;
@@ -135,17 +141,17 @@ public static class AuditSelfTest
                 engine.Add(start.AddHours(i), new Dictionary<int, Backtest.Quote> { [1] = fork, [2] = fork, [3] = fork, [4] = fork });
             engine.Add(start.AddHours(23), new Dictionary<int, Backtest.Quote>
                 { [1] = fork, [2] = fork with { Sell = 9e6 }, [4] = fork });
-            // момент — шестой снимок, за 2 часа до start: вилке 5 часов, меньше порога
-            Check("bt-moment", engine.Moments == 1 && engine.Samples.Count == 4 && engine.Samples.All(s => s.Hours == 5),
+            // момент — второй снимок, за 6 часов до start; исход — через 29 часов
+            Check("bt-moment", engine.Moments == 1 && engine.Samples.Count == 4 && engine.Samples.All(s => s.Hours == 1),
                 $"m={engine.Moments} n={engine.Samples.Count}");
             var one = Backtest.Row("x", engine.Samples.Where(s => s.Inside).ToList());
             Check("bt-row", one is { Count: 3, AlivePct: 33.3, ProfitPct: 33.3, MarginWas: 20, BoughtPct: 100, SoldPct: 0, BothPct: 0 }, one.ToString());
-            Check("bt-worked", engine.Samples.All(s => s.WorkedDays == 0) && Backtest.Tables(engine.Samples.Select(s => s with { Hours = 6, WorkedDays = 3 }).ToList())
-                .Single(t => t.Title.StartsWith("Крик по прошлой", StringComparison.Ordinal)).Rows[2].Count == 3, "до продажи 12 млн дни не доходили");
+            Check("bt-worked", engine.Samples.All(s => s.WorkedDays == 0) && Backtest.Tables(engine.Samples.Select(s => s with { WorkedDays = 3 }).ToList())
+                .Single(t => t.Title.StartsWith("По рабочим дням", StringComparison.Ordinal)).Rows[2].Count == 3, "до продажи 12 млн дни не доходили");
             Check("bt-place", engine.Samples.Count(s => s.Inside && Math.Abs(s.Place - 0.5) < 1e-9) == 3, "11 млн между 10 и 12 — середина");
             Check("bt-shout", Backtest.Tables(engine.Samples)[0].Rows[0].Count == 0
-                && Backtest.Tables(engine.Samples.Select(s => s with { Hours = 6 }).ToList())[0].Rows is [{ Count: 3 }, { Count: 1 }, { Count: 0 }],
-                "Крик / Мимо / прочие");
+                && Backtest.Tables(engine.Samples.Select(s => s with { WorkedDays = 3 }).ToList())[0].Rows is [{ Count: 3 }, { Count: 0 }, { Count: 1 }, { Count: 4 }],
+                "Крик / старые пороги / Мимо / все");
         }
 
         // Отсев по имени не стирает no_trade.

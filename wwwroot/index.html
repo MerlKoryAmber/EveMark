@@ -507,6 +507,7 @@
                     <th data-k="qty">Штук</th>
                     <th data-k="capital">Капитал</th>
                     <th data-k="volume_day">Объём/сутки</th>
+                    <th data-k="worked_days">Раб. дней</th>
                     <th data-k="competitors">Конкурентов</th>
                     <th data-k="share_pct">Доля</th>
                     <th data-k="relists_day">Перест./сутки</th>
@@ -739,7 +740,7 @@
     </div>
   </div>
   <script src="/ui.js?v=3"></script>
-  <script src="/home.js?v=2"></script>
+  <script src="/home.js?v=3"></script>
   <script>
     const pct = new Intl.NumberFormat("ru-RU", { style: "percent", minimumFractionDigits: 2, maximumFractionDigits: 2 });
     /** Разделители тысяч обычным пробелом (узкий NBSP в части шрифтов почти не виден). */
@@ -923,6 +924,8 @@
       roi_day_pct: "Прибыль/сутки ÷ капитал, %.",
       turnover_days: "Штук ÷ наши штуки/сутки.",
       act: "Исключить предмет из портфеля.",
+      workedDays: "Сколько дней из последних семи в регионе торговали и по цене покупки, и по цене продажи (допуск 1%). Чем больше, тем вероятнее, что исполнятся оба ордера.",
+      worked_days: "Сколько дней из последних семи в регионе торговали и по цене покупки, и по цене продажи (допуск 1%). Меньше трёх портфель не берёт.",
       watchHours: "Сколько часов из последних трёх суток программа реально смотрела за станцией. Простой не считается.",
       watchDay: "Штук в сутки, покупки и продажи вместе. Первое число — точно прошедшие сделки. Второе — вместе с исчезнувшими у края стакана ордерами: их могли выкупить, а могли и снять. До 6 часов наблюдения число случайное, поэтому не показываем.",
       watchWho: "Авто — выбрала программа. Вы — добавлено вручную, само не исчезнет.",
@@ -945,13 +948,13 @@
     let sortKey = "dailyIsk";
     let sortDir = -1;
     let signalKind = "shout";
-    let signalSort = "dailyIsk";
+    let signalSort = "workedDays";
     let signalDir = -1;
     let signalPage = 1;
     const signalViews = {
       shout: {
-        sort: "dailyIsk", dir: -1,
-        hint: "Маржа 3–100%. Объём/сутки (медиана) от 10 шт. Средняя за 1–2 дня ESI внутри спреда. Часов ≥ 6 в окне 48 ч (простой ПК не рвёт). Оценка от 10 млн.",
+        sort: "workedDays", dir: -1,
+        hint: "Маржа 3–100%, от 10 штук в сутки, оценка от 3 млн, средняя цена внутри спреда. Главное: хотя бы 3 дня из последних 7 сделки доходили и до покупки, и до продажи.",
         cols: [
           ["name", "Предмет", "text"],
           ["bestBuy", "Покупка", "isk", "money"],
@@ -959,6 +962,7 @@
           ["marginIsk", "Маржа", "isk", "money"],
           ["marginFrac", "%", "pct", "pct"],
           ["dailyVolume", "Объём/сутки", "num", "compact"],
+          ["workedDays", "Раб. дней", "num", "compact"],
           ["dailyIsk", "Оценка/сутки", "isk", "money"],
           ["hours", "Часов", "num", "compact"],
           ["thin", "Тонко", "text"],
@@ -2125,7 +2129,7 @@
       ]);
       const rj = dto.rejected_count || {};
       document.getElementById("pf-rejected").textContent =
-        `Отсеяно: нет маржи ${rj.no_margin || 0}, мало часов ${rj.low_hours || 0}, мало объёма ${rj.low_volume || 0}, нереальная вилка ${rj.unreal_spread || 0}, много конкурентов ${rj.high_competitors || 0}, ниже порога ${rj.low_profit || 0}, исключено ${rj.excluded || 0}, дубль Jita/Perimeter ${rj.dedup || 0}`;
+        `Отсеяно: нет маржи ${rj.no_margin || 0}, мало часов ${rj.low_hours || 0}, мало объёма ${rj.low_volume || 0}, нереальная вилка ${rj.unreal_spread || 0}, мало рабочих дней ${rj.few_days || 0}, много конкурентов ${rj.high_competitors || 0}, ниже порога ${rj.low_profit || 0}, исключено ${rj.excluded || 0}, дубль Jita/Perimeter ${rj.dedup || 0}`;
       const ex = (dto.settings && dto.settings.exclude) || [];
       document.getElementById("portfolio-excluded-btn").textContent = `Исключённые (${ex.length})`;
       renderPortfolioRows();
@@ -2173,7 +2177,7 @@
           `<td>${isk.format(r.buy_post)}</td><td>${isk.format(r.sell_post)}</td>` +
           `<td>${isk.format(r.margin)}</td><td>${dec.format(r.margin_pct)}</td>` +
           `<td>${iskWhole.format(r.qty)}</td><td>${isk.format(r.capital)}</td>` +
-          `<td>${iskWhole.format(r.volume_day)}${r.station_volume ? ' <span class="badge">ст.</span>' : ""}</td><td>${iskWhole.format(r.competitors)}</td>` +
+          `<td>${iskWhole.format(r.volume_day)}${r.station_volume ? ' <span class="badge">ст.</span>' : ""}</td><td>${iskWhole.format(r.worked_days)}</td><td>${iskWhole.format(r.competitors)}</td>` +
           `<td>${dec.format(r.share_pct)}</td><td>${dec.format(r.relists_day)}</td>` +
           `<td>${isk.format(r.profit_day)}</td><td>${dec.format(r.roi_day_pct)}</td>` +
           `<td>${dec.format(r.turnover_days)}</td><td>${iskWhole.format(r.hours)}</td>` +

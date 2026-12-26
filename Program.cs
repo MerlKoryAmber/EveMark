@@ -433,6 +433,8 @@ internal static class Program
             string? thin,
             string? netMarginIskMin,
             string? netMarginIskMax,
+            string? workedDaysMin,
+            string? workedDaysMax,
             CancellationToken ct) =>
             db.GetSignalsAsync(
                 page ?? 1,
@@ -461,7 +463,8 @@ internal static class Program
                     default,
                     default,
                     default,
-                    NumRange.Parse(netMarginIskMin, netMarginIskMax)),
+                    NumRange.Parse(netMarginIskMin, netMarginIskMax),
+                    NumRange.Parse(workedDaysMin, workedDaysMax)),
                 ct));
         app.MapGet("/api/haul", (
             MarketDb db,

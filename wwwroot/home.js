@@ -19,7 +19,7 @@ const Home = (() => {
       },
       {
         label: "Крик", value: sg ? (sg.tone === "early" ? "рано" : iskWhole.format(sg.shown)) : "…",
-        sub: sg ? (sg.tone === "early" ? `снимков за 48 ч: ${sg.recentSnapshots} из 6` : sg.shown ? "есть шанс заработать" : "сейчас тихо") : wait
+        sub: sg ? (sg.tone === "early" ? `снимков за 48 ч: ${sg.recentSnapshots} из 2` : sg.shown ? "есть шанс заработать" : "сейчас тихо") : wait
       },
       {
         label: "Лучший рейс", value: top.trips ? (trip ? UI.short(trip.profit) : "—") : "…",
@@ -112,9 +112,9 @@ const Home = (() => {
         })), "Подходящих вилок нет.");
       }, failed("home-board"));
       await part(async () => {
-        top.signal = await get("/api/signals?kind=shout&sort=dailyIsk&dir=desc");
+        top.signal = await get("/api/signals?kind=shout&sort=workedDays&dir=desc");
         list("home-signal", top.signal.rows.map(r => ({
-          name: r.name, value: UI.short(r.dailyIsk), sub: `вилка жива ${r.hours} ч`, note: r.anomaly ? "подозрительно" : `маржа ${pct.format(r.marginFrac)}`,
+          name: r.name, value: UI.short(r.dailyIsk), sub: `рабочих дней ${r.workedDays} из 7`, note: r.anomaly ? "подозрительно" : `маржа ${pct.format(r.marginFrac)}`,
           open: () => openTypeProbe(r.typeId)
         })), top.signal.banner || "Сейчас тихо.");
       }, failed("home-signal"));
