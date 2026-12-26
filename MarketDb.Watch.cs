@@ -10,7 +10,11 @@ public sealed record WatchItem(
     string LocationName,
     string Name,
     string Note,
-    string CreatedAt);
+    string CreatedAt,
+    bool Auto = false,
+    double Hours = 0,
+    long LowDay = 0,
+    long HighDay = 0);
 
 public sealed record WatchOrderSnap(
     long OrderId,
@@ -25,12 +29,15 @@ public sealed partial class MarketDb
     public Task<IReadOnlyList<WatchItem>> ListWatchAsync(CancellationToken ct = default) =>
         WithAsync(async conn =>
         {
+            var polls = await LoadPollsAsync(conn, ct);
+            var jita = await LoadStationFlowAsync(conn, new BoardSources(true, false), polls, ct);
+            var perimeter = await LoadStationFlowAsync(conn, new BoardSources(false, true), polls, ct);
             var list = new List<WatchItem>();
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 SELECT w.type_id, w.location_id, w.region_id, w.note, w.created_at,
                        IFNULL(n.name, '#' || w.type_id),
-                       IFNULL(m.name, CAST(w.location_id AS TEXT))
+                       IFNULL(m.name, CAST(w.location_id AS TEXT)), w.source, IFNULL(m.hub, '')
                 FROM watchlist w
                 LEFT JOIN type_name n ON n.type_id = w.type_id
                 LEFT JOIN location_meta m ON m.location_id = w.location_id
@@ -39,6 +46,12 @@ public sealed partial class MarketDb
             await using var reader = await cmd.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
             {
+                var flow = reader.GetString(8) switch
+                {
+                    "jita" => jita.GetValueOrDefault(ReadInt(reader, 0)),
+                    "perimeter" => perimeter.GetValueOrDefault(ReadInt(reader, 0)),
+                    _ => null
+                };
                 list.Add(new WatchItem(
                     ReadInt(reader, 0),
                     reader.GetInt64(1),
@@ -46,7 +59,11 @@ public sealed partial class MarketDb
                     reader.GetString(6),
                     reader.GetString(5),
                     reader.IsDBNull(3) ? "" : reader.GetString(3),
-                    reader.GetString(4)));
+                    reader.GetString(4),
+                    reader.GetString(7) == "auto",
+                    flow?.Hours ?? 0,
+                    flow?.LowDay ?? 0,
+                    flow?.HighDay ?? 0));
             }
 
             return (IReadOnlyList<WatchItem>)list;
@@ -55,6 +72,16 @@ public sealed partial class MarketDb
     public Task AddWatchAsync(int typeId, long locationId, int regionId, string? note, CancellationToken ct = default) =>
         WithAsync(async conn =>
         {
+            // Закрепить автозапись — та же команда: она становится ручной, накопленные часы и книга остаются.
+            await using (var pin = conn.CreateCommand())
+            {
+                pin.CommandText = "UPDATE watchlist SET source = 'user' WHERE type_id = $t AND location_id = $l AND source = 'auto'";
+                pin.Parameters.AddWithValue("$t", typeId);
+                pin.Parameters.AddWithValue("$l", locationId);
+                if (await pin.ExecuteNonQueryAsync(ct) > 0)
+                    return;
+            }
+
             await ExecAsync(conn, """
                 INSERT INTO watchlist (type_id, location_id, region_id, note, created_at)
                 VALUES ($t, $l, $r, $n, $at)
@@ -100,7 +127,7 @@ public sealed partial class MarketDb
     private static Task ClearOrdersEtagAsync(SqliteConnection conn, int regionId, int typeId) =>
         ExecAsync(conn,
             "DELETE FROM esi_etag WHERE cache_key = $k",
-            ("$k", $"orders:{regionId.ToString(CultureInfo.InvariantCulture)}:{typeId.ToString(CultureInfo.InvariantCulture)}"));
+            ("$k", OrdersEtagKey(regionId, typeId)));
 
     public Task<HashSet<(int TypeId, long LocationId)>> WatchKeysAsync(CancellationToken ct = default) =>
         WithAsync(async conn =>
@@ -136,7 +163,8 @@ public sealed partial class MarketDb
         int typeId,
         long locationId,
         IReadOnlyList<WatchOrderSnap> orders,
-        CancellationToken ct = default) =>
+        CancellationToken ct = default,
+        bool record = true) =>
         WithAsync(async conn =>
         {
             var now = Stamp(DateTime.UtcNow);
@@ -198,10 +226,35 @@ public sealed partial class MarketDb
             }
 
             await using var tx = await conn.BeginTransactionAsync(ct);
+            // Исчез у края стакана: выкуплен целиком или снят — не различить. Копим отдельно, это верхняя граница.
+            var alive = orders.Select(o => o.OrderId).ToHashSet();
+            foreach (var (id, row) in prev.Where(p => record && !alive.Contains(p.Key)))
+            {
+                var atEdge = row.IsBuy
+                    ? newBestBuy is null || row.Price >= newBestBuy
+                    : newBestSell is null || row.Price <= newBestSell;
+                if (!atEdge)
+                    continue;
+                await using var gone = conn.CreateCommand();
+                gone.Transaction = (SqliteTransaction)tx;
+                gone.CommandText = """
+                    INSERT OR REPLACE INTO watch_gone (order_id, type_id, location_id, is_buy, volume, gone_at)
+                    VALUES ($o, $t, $l, $b, $v, $at)
+                    """;
+                gone.Parameters.AddWithValue("$o", id);
+                gone.Parameters.AddWithValue("$t", typeId);
+                gone.Parameters.AddWithValue("$l", locationId);
+                gone.Parameters.AddWithValue("$b", row.IsBuy ? 1 : 0);
+                gone.Parameters.AddWithValue("$v", row.Vol);
+                gone.Parameters.AddWithValue("$at", now);
+                await gone.ExecuteNonQueryAsync(ct);
+            }
+
             foreach (var o in orders)
             {
-                if (prev.TryGetValue(o.OrderId, out var before)
-                    && before.Price == o.Price
+                // Остаток убывает только от сделок, даже если цену за это время сменили.
+                if (record
+                    && prev.TryGetValue(o.OrderId, out var before)
                     && o.VolumeRemain < before.Vol)
                 {
                     var filled = before.Vol - o.VolumeRemain;
@@ -225,7 +278,7 @@ public sealed partial class MarketDb
                 }
             }
 
-            if (newBestBuy is decimal nb && (oldBestBuy is null || nb != oldBestBuy) && newBuyOrder > 0)
+            if (record && newBestBuy is decimal nb && (oldBestBuy is null || nb != oldBestBuy) && newBuyOrder > 0)
             {
                 await using var mv = conn.CreateCommand();
                 mv.Transaction = (SqliteTransaction)tx;
@@ -241,7 +294,7 @@ public sealed partial class MarketDb
                 await mv.ExecuteNonQueryAsync(ct);
             }
 
-            if (newBestSell is decimal ns && (oldBestSell is null || ns != oldBestSell) && newSellOrder > 0)
+            if (record && newBestSell is decimal ns && (oldBestSell is null || ns != oldBestSell) && newSellOrder > 0)
             {
                 await using var mv = conn.CreateCommand();
                 mv.Transaction = (SqliteTransaction)tx;
@@ -266,21 +319,25 @@ public sealed partial class MarketDb
                 await del.ExecuteNonQueryAsync(ct);
             }
 
+            await using var ins = conn.CreateCommand();
+            ins.Transaction = (SqliteTransaction)tx;
+            ins.CommandText = """
+                INSERT OR REPLACE INTO watch_order (order_id, type_id, location_id, is_buy, price, volume_remain, seen_at)
+                VALUES ($o, $t, $l, $b, $p, $v, $at)
+                """;
+            var pOrder = ins.Parameters.Add("$o", SqliteType.Integer);
+            var pBuy = ins.Parameters.Add("$b", SqliteType.Integer);
+            var pPrice = ins.Parameters.Add("$p", SqliteType.Text);
+            var pVolume = ins.Parameters.Add("$v", SqliteType.Integer);
+            ins.Parameters.AddWithValue("$t", typeId);
+            ins.Parameters.AddWithValue("$l", locationId);
+            ins.Parameters.AddWithValue("$at", now);
             foreach (var o in orders)
             {
-                await using var ins = conn.CreateCommand();
-                ins.Transaction = (SqliteTransaction)tx;
-                ins.CommandText = """
-                    INSERT INTO watch_order (order_id, type_id, location_id, is_buy, price, volume_remain, seen_at)
-                    VALUES ($o, $t, $l, $b, $p, $v, $at)
-                    """;
-                ins.Parameters.AddWithValue("$o", o.OrderId);
-                ins.Parameters.AddWithValue("$t", typeId);
-                ins.Parameters.AddWithValue("$l", locationId);
-                ins.Parameters.AddWithValue("$b", o.IsBuy ? 1 : 0);
-                ins.Parameters.AddWithValue("$p", Dec(o.Price));
-                ins.Parameters.AddWithValue("$v", o.VolumeRemain);
-                ins.Parameters.AddWithValue("$at", now);
+                pOrder.Value = o.OrderId;
+                pBuy.Value = o.IsBuy ? 1 : 0;
+                pPrice.Value = Dec(o.Price);
+                pVolume.Value = o.VolumeRemain;
                 await ins.ExecuteNonQueryAsync(ct);
             }
 
@@ -356,6 +413,7 @@ public sealed partial class MarketDb
             var cut = Stamp(DateTime.UtcNow.AddDays(-Math.Clamp(keepDays, 1, 400)));
             await ExecAsync(conn, """
                 DELETE FROM watch_fill WHERE filled_at < $cut;
+                DELETE FROM watch_gone WHERE gone_at < $cut;
                 DELETE FROM price_mover WHERE seen_at < $cut;
                 """,
                 ("$cut", cut));

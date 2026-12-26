@@ -28,6 +28,7 @@
 | `app.ico` | Иконка exe. Трей читает `wwwroot/favicon.ico`, тот же файл |
 | `CLAUDE.md` | Метод агента. Читать до этой карты |
 | `wwwroot/home.js` | Вкладка «Обзор»: сводка из готовых запросов и `/api/overview` |
+| `AutoWatch.cs`, `MarketDb.AutoWatch.cs` | Автослежение: отбор, часы наблюдения, объём станции |
 | `MarketDb.BookLevels.cs` | Стакан вглубь: запись при снимке, чтение для рейса |
 | `MarketDb.Overview.cs` | Оборот The Forge по дням, кэш 15 минут |
 | `docs/ui-kit/` | Инструкция и образец интерфейса для соседних проектов. Копия, сама не обновляется |
@@ -64,6 +65,9 @@
 - На лучшей покупке и на лучшей продаже — штуки ровно по лучшей цене. Полоса 1% остаётся в «На покупке» и «На продаже». В старом снимке, где этого ещё не считали, стоит прочерк.
 - Капитал = покупка × меньшая из двух полос 1%. Дней = этот объём / вчерашний объём The Forge. В день = оценка за сутки / капитал.
 
+- **Автослежение** (`watchlist.source = 'auto'`): после снимка до `watch_auto_max` предметов (80; 0 — выкл., потолок 200). Половина мест — нужные сейчас: кандидаты портфеля без порогов часов и конкурентов (до 60%), потом `RealSpread` закупа по оценке. Остальное — выпавшие меньше 48 ч назад (`wanted_at`). Ручные (`source = 'user'`) не трогает; «Закрепить» = `POST /api/watch`. Лимит — `GET|POST /api/watch/auto`.
+- **Сделки станции**: убыль `volume_remain` того же ордера, даже при смене цены → `watch_fill`. Исчез не хуже нового края стакана → `watch_gone` (выкуплен или снят, не различить). Low = fill, High = fill + gone, приведено к суткам наблюдения. Часы — по `watch_poll`, разрыв > 30 мин — простой; первый опрос после него сделок не пишет.
+
 ## Комиссии
 Налог 7.5%×(1−0.11×Accounting). Брокер 3%−0.3%×BrokerRelations−0.03%×фракция−0.02%×корп, пол 1%. По умолчанию Accounting V, Broker Relations V, стендинги 0. Хранятся в `setting`. Маржа = sell×(1−брокер−налог) − buy×(1+брокер). Перестановка в маржу не входит.
 
@@ -87,11 +91,11 @@
 - `IsBlueprint`: имя содержит `Blueprint`
 
 ## База
-SQLite WAL. Деньги в TEXT. Таблицы: `snapshot`, `quote`, `type_name`, `daily_history`, `history_sync`, `setting`, `reject`, `status`, `location_*`, `watchlist`, `watch_order`, `watch_fill`, `price_mover`, `esi_etag`, `book_level`. Срок хранения 1–400 дней, по умолчанию 120 (`setting.keep_days`). Чистка после снимка без VACUUM. Сохранение настроек чистит и делает VACUUM.
+SQLite WAL. Деньги в TEXT. Таблицы: `snapshot`, `quote`, `type_name`, `daily_history`, `history_sync`, `setting`, `reject`, `status`, `location_*`, `watchlist`, `watch_order`, `watch_fill`, `price_mover`, `esi_etag`, `book_level`, `watch_gone`, `watch_poll`. Срок хранения 1–400 дней, по умолчанию 120 (`setting.keep_days`). Чистка после снимка без VACUUM. Сохранение настроек чистит и делает VACUUM.
 
 ## API
 `GET /api/status`, `GET|POST /api/settings`, `POST /api/collect`, `GET /api/recommendations`, `GET /api/signals`, `GET /api/haul`, `GET /api/haul/trips`, `GET /api/haul/trip`, `GET|POST /api/haul/settings`, `POST /api/haul/pack` (старый рюкзак), `GET /api/portfolio`, `GET /api/portfolio/excluded` (id и имена), `GET /api/type/{id}/probe` (карточка: вердикт; `quotes` покупка/продажа Jita по дням; `history` ESI; `station_days` buy/sell при слежении), `GET /api/contracts`, `GET|POST /api/notes`, `GET /api/backtest/shout`, `POST /api/refine`, `GET /api/refine/ores`, `GET|POST|DELETE /api/watch`, `POST /api/watch/batch`, `POST /api/watch/poll`.
 Файлы: `Portfolio.cs`, `HaulTrip.cs`, `HaulPro.cs`, `Anomaly.cs`, `Refine.cs`, `MarketDb.Extra.cs`, `MarketDb.HaulTrip.cs`.
-Портфель (ТЗ): кандидаты с доски закупа; оптимизатор лагранж+trim; `pf_*` (в т.ч. `pf_min_volume_day`=10 — медиана объёма/сутки; `pf_max_competitors`=0 — без лимита, иначе отсев; `pf_max_relists_day`=12). Вилка как в «Крике» (`SignalRule.RealSpread`): маржа 3–100%, средняя за 1–2 дня внутри спреда, нет средней — отсев. Конкуренты — то же число, что на закупе (`price_mover` за 6 ч, иначе полоса 1%), доля = 1/(конкуренты+1), не выше `pf_max_market_share`. Конкуренты и станционный объём — только по хабам выбранного источника. `--test-portfolio`, правки аудита — `--test-audit` (`AuditSelfTest.cs`).
+Портфель (ТЗ): кандидаты с доски закупа; оптимизатор лагранж+trim; `pf_*` (в т.ч. `pf_min_volume_day`=10 — медиана объёма/сутки; `pf_max_competitors`=0 — без лимита, иначе отсев; `pf_max_relists_day`=12). Вилка как в «Крике» (`SignalRule.RealSpread`): маржа 3–100%, средняя за 1–2 дня внутри спреда, нет средней — отсев. Объём: станцию наблюдали ≥ 24 ч из последних 72 — не больше измеренного (`BoardRow.StationDay`, High), иначе медиана региона. Конкуренты — то же число, что на закупе (`price_mover` за 6 ч, если из них смотрели ≥ 5, иначе полоса 1%), доля = 1/(конкуренты+1), не выше `pf_max_market_share`. Конкуренты и станционный объём — только по хабам выбранного источника. `--test-portfolio`, правки аудита — `--test-audit` (`AuditSelfTest.cs`).
 Развоз «Рейс» (ТЗ `HAULING_SPEC`): подвкладка рядом с доской; `hl_*`; лоты instant/list/best по уровням `book_level` (до 10 на сторону, `Book.MaxLevels`; только последний снимок, чей он — `setting.book_level_snapshot`; предметы хотя бы на двух хабах). Уровней этого снимка нет — глубина = touch. `min_volume` скупщика: партия набирается с нескольких уровней продажи, обрезанная трюмом ниже минимума не берётся (`OptimizeWholeBids`). `depth=1..10` в `/api/haul/trips` и `/trip` — для сверки. Рынок рейса в памяти 10 минут (`LoadTripMarketAsync`); `best_sell_issued`/`best_buy_issued`. List: sell_post = min(ask−tick, max avg истории `hl_list_hist_days`=14, мин. best_sell хабов кроме A и B); ask старше `hl_list_max_ask_age_days`=7 — ask не якорь, остаётся min(история, те же соседи); V_B≥10, ≥3 sell, вилка≤2×, sell≤2×ask; `days_to_sell`≤горизонт; skip reject; жадный §5.2; `--test-haul`. UI: «Возраст ask», поля возраста/истории в «прочее»; меню столбцов доски не трогает рейс.
 Обзор — вкладка по умолчанию. `GET /api/overview?days=7..90`: штук × средняя цена по предметам, история которых сверена сегодня или вчера; последний день отрезается, если предметов в нём меньше 85% от медианы предыдущих (`TrimPartialTail`). Навигация: Обзор · Закуп · Сигнал · Портфель · Развоз · Слежение · Ещё · Настройки. Последняя вкладка (и подвкладка Рейс) — в `localStorage` / hash, F5 не сбрасывает в Закуп.

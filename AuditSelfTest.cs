@@ -6,6 +6,17 @@ namespace JitaWatch;
 /// <summary>Самотест правок аудита: перестановки, частичная партия, сдвиги в сутки, аномалии, отсев no_trade.</summary>
 public static class AuditSelfTest
 {
+    private static async Task<(long Fill, long Gone)> SumsAsync(string path)
+    {
+        await using var conn = new SqliteConnection($"Data Source={path}");
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT (SELECT COALESCE(SUM(volume),0) FROM watch_fill), (SELECT COALESCE(SUM(volume),0) FROM watch_gone)";
+        await using var reader = await cmd.ExecuteReaderAsync();
+        await reader.ReadAsync();
+        return (reader.GetInt64(0), reader.GetInt64(1));
+    }
+
     public static async Task<string> RunAsync()
     {
         var fails = new List<string>();
@@ -76,6 +87,36 @@ public static class AuditSelfTest
         Check("anomaly-price", Anomaly.IsSuspicious(row with { BestBuy = 20_000_000m, BestSell = 22_000_000m }, hist), "цена");
         Check("anomaly-volume", Anomaly.IsSuspicious(row, [.. hist, ("21", 900L, 11_000_000m)]), "объём");
 
+        // Портфель: измеренная станция ограничивает объём региона, но не поднимает его.
+        var vol = real with { DailyVolume = 100, BuyVolume = 9, SellVolume = 9 };
+        (long Volume, bool Station) Take(long? station)
+        {
+            var got = PortfolioBuilder.Candidates(set with { MinVolumeDay = 1 }, [(vol with { StationDay = station }, "jita")], 0.015m).List;
+            return got.Count == 0 ? (0, false) : (got[0].VolumeDay, got[0].StationVolume);
+        }
+
+        Check("station-none", Take(null) == (100, false), Take(null).ToString());
+        Check("station-cap", Take(40) == (40, true), Take(40).ToString());
+        Check("station-above", Take(500) == (100, true), Take(500).ToString());
+        Check("station-dead", Take(0) == (0, false), "по измерению сделок нет, а позиция осталась");
+
+        // Часы наблюдения: простой не в счёт.
+        var p0 = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var polls = Enumerable.Range(0, 13).Select(i => p0.AddMinutes(i * 5))
+            .Concat(Enumerable.Range(0, 13).Select(i => p0.AddHours(10).AddMinutes(i * 5))).ToList();
+        Check("coverage", WatchCoverage.Hours(polls, p0) == 2 && WatchCoverage.Hours(polls, p0.AddHours(10)) == 1,
+            WatchCoverage.Hours(polls, p0).ToString(CultureInfo.InvariantCulture));
+
+        // Автослежение: половина мест — нужным, дальше недавно выпавшие, старше 48 часов — вон.
+        var plan = AutoWatch.Plan(new Dictionary<int, DateTime>
+        {
+            [1] = p0, [2] = p0.AddHours(-1), [3] = p0.AddHours(-30), [4] = p0.AddHours(-49), [5] = p0.AddHours(-2)
+        }, [1, 10, 11, 12], 4, p0);
+        Check("auto-plan", plan.SetEquals([1, 10, 2, 5]), string.Join(',', plan));
+        Check("auto-off", AutoWatch.Plan(new Dictionary<int, DateTime> { [1] = p0 }, [1], 0, p0).Count == 0, "лимит 0");
+        Check("auto-rank", AutoWatch.Rank([1, 2, 3, 4], [3, 9, 8, 7], 5).SequenceEqual([1, 2, 3, 9, 8]),
+            string.Join(',', AutoWatch.Rank([1, 2, 3, 4], [3, 9, 8, 7], 5)));
+
         // Отсев по имени не стирает no_trade.
         var path = Path.Combine(Path.GetTempPath(), "jita-audit-" + Guid.NewGuid().ToString("N") + ".db");
         try
@@ -92,6 +133,21 @@ public static class AuditSelfTest
             await db.ClearRejectReasonsAsync(["cosmetic"]);
             var off = await db.RejectedIdsAsync();
             Check("reject-off", off.SetEquals([1, 3]), string.Join(',', off));
+
+            // Сделки станции: обычная, со сменой цены, выкупленный у края, снятый в глубине, после простоя.
+            const long jita = TradeHubs.JitaStationId;
+            await db.UpsertLocationsAsync([new LocationMetaRow(jita, "Jita", TradeHubs.JitaSystemId, "Jita", TradeHubs.ForgeRegionId, "jita")]);
+            await db.AddWatchAsync(34, jita, TradeHubs.ForgeRegionId, "");
+            WatchOrderSnap Sell(long id, decimal price, long left) => new(id, 34, jita, false, price, left);
+            await db.ApplyWatchBookAsync(34, jita, [Sell(1, 10, 100), Sell(2, 11, 50), Sell(3, 12, 30), Sell(4, 20, 900)]);
+            await db.ApplyWatchBookAsync(34, jita, [Sell(1, 10, 90), Sell(2, 10.5m, 45), Sell(3, 12, 30)]);
+            await db.ApplyWatchBookAsync(34, jita, [Sell(3, 12, 30)]);
+            var sums = await SumsAsync(path);
+            Check("fills", sums.Fill == 15, $"10 + 5 со сменой цены: {sums.Fill}");
+            Check("gone", sums.Gone == 135, $"90 + 45 у края, 900 в глубине не в счёт: {sums.Gone}");
+            await db.ApplyWatchBookAsync(34, jita, [Sell(3, 12, 1)], record: false);
+            Check("after-gap", await SumsAsync(path) == sums, "разница за простой записана как сделки");
+            Check("poll-gap", !await db.BeginWatchPollAsync() && await db.BeginWatchPollAsync(), "первый опрос — после простоя, второй — нет");
         }
         finally
         {

@@ -590,9 +590,22 @@
       <section class="view" id="view-watch" hidden>
         <div class="toolbar">
           <button id="watch-poll" class="btn btn-secondary" type="button" data-icon="refresh">Опросить сейчас</button>
-          <span class="toolbar-hint">Отмечайте типы на Закупе/Портфеле → «В слежение». Опрос каждые 5 мин (ETag), сделки по дельте volume_remain.</span>
+          <span class="toolbar-hint">Каждые 5 минут смотрим, сколько штук реально ушло на станции. Свои предметы добавляйте с Закупа и Портфеля кнопкой «В слежение».</span>
         </div>
         <div class="work">
+          <div class="panel-strip">
+            <h3>Автослежение</h3>
+            <p>После каждого снимка программа сама берёт кандидатов портфеля и лучшие вилки закупа. Выпавший предмет держит ещё 48 часов. Через сутки наблюдения портфель считает по станции, а не по региону.</p>
+            <div class="fields">
+              <label class="field" title="0 — выключить. Ручные записи в это число не входят.">Предметов, не больше
+                <input id="watch-auto-max" type="number" min="0" max="200" step="10" value="80">
+              </label>
+              <label class="field">&nbsp;
+                <button id="watch-auto-save" class="btn" type="button" style="width:100%">Сохранить</button>
+              </label>
+            </div>
+            <p class="form-msg" id="watch-auto-msg"></p>
+          </div>
           <div class="panel-strip">
             <h3>Добавить в слежение</h3>
             <div class="fields">
@@ -624,6 +637,9 @@
                   <tr class="cols">
                     <th class="left" data-k="name">Предмет</th>
                     <th class="left" data-k="watchLoc">Станция</th>
+                    <th data-k="watchHours">Наблюдали, ч</th>
+                    <th data-k="watchDay">На станции в сутки</th>
+                    <th class="left" data-k="watchWho">Кто добавил</th>
                     <th data-k="watchType">typeId</th>
                     <th class="left" data-k="watchNote">Заметка</th>
                     <th data-k="watchAct"></th>
@@ -889,7 +905,7 @@
       margin_pct: "Маржа в процентах от покупки.",
       qty: "Партия на горизонт (штук).",
       capital: "Штук × цена покупки (полный эскроу, без Margin Trading).",
-      volume_day: "Суточный объём (медиана 7д).",
+      volume_day: "Штук в сутки. С меткой «ст.» — измерено на станции за сутки и больше наблюдения, верхняя граница. Без метки — медиана всего региона за 7 дней, обычно завышена.",
       competitors: "Кто двигал лучшую цену за 6 часов, если тип в слежении. Иначе ордеров в полосе 1%, большая из сторон.",
       share_pct: "Какую часть объёма реально забрать.",
       relists_day: "Ожидаемые перестановки на сторону в сутки: сдвиги цены за последние 48 часов наблюдений, не больше вашего максимума. Нет данных — берётся максимум.",
@@ -897,6 +913,9 @@
       roi_day_pct: "Прибыль/сутки ÷ капитал, %.",
       turnover_days: "Штук ÷ наши штуки/сутки.",
       act: "Исключить предмет из портфеля.",
+      watchHours: "Сколько часов из последних трёх суток программа реально смотрела за станцией. Простой не считается.",
+      watchDay: "Штук в сутки, покупки и продажи вместе. Первое число — точно прошедшие сделки. Второе — вместе с исчезнувшими у края стакана ордерами: их могли выкупить, а могли и снять. До 6 часов наблюдения число случайное, поэтому не показываем.",
+      watchWho: "Авто — выбрала программа. Вы — добавлено вручную, само не исчезнет.",
       watchLoc: "Станция, по которой опрашиваются ордера типа.",
       watchType: "type_id предмета в ESI.",
       watchNote: "Ваша заметка к позиции в списке слежения.",
@@ -1324,6 +1343,8 @@
     }
 
     async function loadWatch() {
+      const auto = await fetch("/api/watch/auto").then(r => r.json());
+      if (document.activeElement?.id !== "watch-auto-max") document.getElementById("watch-auto-max").value = auto.max;
       const rows = await fetch("/api/watch").then(r => r.json());
       const body = document.getElementById("watch-body");
       const empty = document.getElementById("watch-empty");
@@ -1336,11 +1357,25 @@
         tr.innerHTML =
           `<td class="left"><button type="button" class="name-probe" data-t="${r.typeId}" title="Подробнее: история и понятный вердикт">${escapeHtml(r.name)}</button></td>` +
           `<td class="left">${escapeHtml(r.locationName)}</td>` +
+          `<td>${iskWhole.format(Math.floor(r.hours))}</td>` +
+          `<td>${r.hours < 6 ? "копим" : r.lowDay === r.highDay ? iskWhole.format(r.highDay) : `${iskWhole.format(r.lowDay)} – ${iskWhole.format(r.highDay)}`}</td>` +
+          `<td class="left"><span class="badge">${r.auto ? "авто" : "вы"}</span></td>` +
           `<td>${r.typeId}</td>` +
           `<td class="left">${escapeHtml(r.note || "")}</td>` +
-          `<td><button type="button" class="btn btn-secondary watch-del" data-t="${r.typeId}" data-l="${r.locationId}">Убрать</button></td>`;
+          (r.auto
+            ? `<td><button type="button" class="btn btn-secondary watch-pin" data-t="${r.typeId}" data-l="${r.locationId}" data-r="${r.regionId}" title="Следить всегда, а не пока предмет нужен программе">Закрепить</button></td>`
+            : `<td><button type="button" class="btn btn-secondary watch-del" data-t="${r.typeId}" data-l="${r.locationId}">Убрать</button></td>`);
         body.appendChild(tr);
       }
+      body.querySelectorAll(".watch-pin").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          await fetch("/api/watch", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ typeId: Number(btn.dataset.t), locationId: Number(btn.dataset.l), regionId: Number(btn.dataset.r), note: "" })
+          });
+          await loadWatch();
+        });
+      });
       body.querySelectorAll(".watch-del").forEach(btn => {
         btn.addEventListener("click", async () => {
           await fetch(`/api/watch?typeId=${btn.dataset.t}&locationId=${btn.dataset.l}`, { method: "DELETE" });
@@ -1895,6 +1930,19 @@
       msg.className = "form-msg";
       await loadWatch();
     });
+    document.getElementById("watch-auto-save").addEventListener("click", async () => {
+      const msg = document.getElementById("watch-auto-msg");
+      msg.textContent = "Подбираем…";
+      msg.className = "form-msg";
+      const resp = await fetch("/api/watch/auto", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ max: Math.round(Number(document.getElementById("watch-auto-max").value) || 0) })
+      });
+      const dto = await resp.json().catch(() => ({}));
+      msg.textContent = !resp.ok ? dto.error || "Не сохранилось" : dto.types ? `Сохранено. Следим за предметами: ${dto.types}` : "Автослежение выключено.";
+      if (!resp.ok) msg.className = "form-msg err";
+      await loadWatch();
+    });
     document.getElementById("watch-poll").addEventListener("click", async () => {
       const msg = document.getElementById("watch-msg");
       msg.textContent = "Опрос…";
@@ -2101,7 +2149,7 @@
           `<td>${isk.format(r.buy_post)}</td><td>${isk.format(r.sell_post)}</td>` +
           `<td>${isk.format(r.margin)}</td><td>${dec.format(r.margin_pct)}</td>` +
           `<td>${iskWhole.format(r.qty)}</td><td>${isk.format(r.capital)}</td>` +
-          `<td>${iskWhole.format(r.volume_day)}</td><td>${iskWhole.format(r.competitors)}</td>` +
+          `<td>${iskWhole.format(r.volume_day)}${r.station_volume ? ' <span class="badge">ст.</span>' : ""}</td><td>${iskWhole.format(r.competitors)}</td>` +
           `<td>${dec.format(r.share_pct)}</td><td>${dec.format(r.relists_day)}</td>` +
           `<td>${isk.format(r.profit_day)}</td><td>${dec.format(r.roi_day_pct)}</td>` +
           `<td>${dec.format(r.turnover_days)}</td><td>${iskWhole.format(r.hours)}</td>` +

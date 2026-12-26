@@ -57,7 +57,9 @@ public sealed class WatchPollService : BackgroundService
             if (items.Count == 0)
                 return;
 
-            _log.LogInformation("Watchlist: опрос {Count} позиций", items.Count);
+            var record = await _db.BeginWatchPollAsync(ct);
+            var started = DateTime.UtcNow;
+            var fresh = 0;
             foreach (var group in items.GroupBy(i => (i.RegionId, i.TypeId)))
             {
                 ct.ThrowIfCancellationRequested();
@@ -86,11 +88,17 @@ public sealed class WatchPollService : BackgroundService
                 foreach (var locationId in locations)
                 {
                     var atLoc = result.Orders.Where(o => o.LocationId == locationId).ToList();
-                    await _db.ApplyWatchBookAsync(typeId, locationId, atLoc, ct);
+                    await _db.ApplyWatchBookAsync(typeId, locationId, atLoc, ct, record);
                 }
+
+                fresh++;
             }
 
             await _db.PurgeWatchNoiseAsync(_options.KeepDays, ct);
+            _log.LogInformation(
+                "Watchlist: предметов {Types}, изменились {Fresh}, {Seconds} с{Gap}",
+                items.Select(i => (i.RegionId, i.TypeId)).Distinct().Count(), fresh,
+                (int)(DateTime.UtcNow - started).TotalSeconds, record ? "" : ", после простоя: сделки не считаем");
         }
         finally
         {

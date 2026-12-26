@@ -382,7 +382,7 @@ public sealed class EsiClient
         int regionId,
         int typeId,
         string? etag,
-        CancellationToken ct)
+        CancellationToken ct, int attempt = 1)
     {
         var url =
             $"https://esi.evetech.net/latest/markets/{regionId}/orders/?datasource=tranquility&order_type=all&type_id={typeId.ToString(CultureInfo.InvariantCulture)}";
@@ -404,10 +404,12 @@ public sealed class EsiClient
 
             if ((int)resp.StatusCode is 420 or 429 or 502 or 503 or 504)
             {
-                var wait = resp.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(2);
+                if (attempt >= 4)
+                    resp.EnsureSuccessStatusCode();
+                var wait = RetryWait(resp, attempt);
                 resp.Dispose();
                 await Task.Delay(wait, ct);
-                return await FetchTypeOrdersAsync(regionId, typeId, null, ct);
+                return await FetchTypeOrdersAsync(regionId, typeId, null, ct, attempt + 1);
             }
 
             resp.EnsureSuccessStatusCode();

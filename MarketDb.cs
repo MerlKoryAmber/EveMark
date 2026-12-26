@@ -39,6 +39,8 @@ public sealed record BoardRow
     public long? StationBuyFilled24h { get; init; }
     public long? StationSellFilled24h { get; init; }
     public bool Watched { get; init; }
+    /// <summary>Штук в сутки на станции по слежению, верхняя граница. null — наблюдали меньше суток.</summary>
+    public long? StationDay { get; init; }
     public bool Anomaly { get; set; }
     /// <summary>Чистая маржа с учётом типичных перестановок (из «Дёргают»).</summary>
     public decimal? NetMarginIsk { get; set; }
@@ -401,6 +403,20 @@ public sealed partial class MarketDb
                     updated_at TEXT NOT NULL
                 );
                 """, ("$now", Stamp(DateTime.UtcNow)));
+            await ExecAsync(conn, """
+                CREATE TABLE IF NOT EXISTS watch_poll (at TEXT PRIMARY KEY) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS watch_gone (
+                    order_id INTEGER PRIMARY KEY,
+                    type_id INTEGER NOT NULL,
+                    location_id INTEGER NOT NULL,
+                    is_buy INTEGER NOT NULL,
+                    volume INTEGER NOT NULL,
+                    gone_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS ix_watch_gone_type ON watch_gone(type_id, location_id, gone_at);
+                """);
+            await EnsureColumnAsync(conn, "watchlist", "source", "TEXT NOT NULL DEFAULT 'user'", ct);
+            await EnsureColumnAsync(conn, "watchlist", "wanted_at", "TEXT", ct);
             await EnsureColumnAsync(conn, "quote", "buy_touch", "INTEGER NOT NULL DEFAULT 0", ct);
             await EnsureColumnAsync(conn, "quote", "sell_touch", "INTEGER NOT NULL DEFAULT 0", ct);
             await EnsureColumnAsync(conn, "location_quote", "best_buy_issued", "TEXT", ct);
@@ -1519,6 +1535,11 @@ public sealed partial class MarketDb
                 watchedTypes.Add(ReadInt(wr, 0));
         }
 
+        var polls = await LoadPollsAsync(conn, ct);
+        var flow = await LoadStationFlowAsync(conn, sources, polls, ct);
+        // Двигавших цену считаем за 6 часов: пока смотрели меньше, их мало не потому, что рынок пуст.
+        var watchedLately = WatchCoverage.Hours(polls, DateTime.UtcNow.AddHours(-6)) >= 5;
+
         var fills = new Dictionary<int, (long Buy, long Sell)>();
         var sinceFill = Stamp(DateTime.UtcNow.AddHours(-24));
         await using (var fcmd = conn.CreateCommand())
@@ -1583,7 +1604,8 @@ public sealed partial class MarketDb
             var volumeDay = median7 is not null ? "median7" : hist?.Day;
             var pile = Math.Min(quote.BuyVolume, quote.SellVolume);
             competitors.TryGetValue(quote.TypeId, out var movers);
-            var rivals = movers > 0
+            flow.TryGetValue(quote.TypeId, out var station);
+            var rivals = movers > 0 && watchedLately && station is { Hours: >= 5 }
                 ? movers
                 : Math.Max(1, Math.Max(quote.BuyOrders, quote.SellOrders));
             if (rivals < 1)
@@ -1623,6 +1645,7 @@ public sealed partial class MarketDb
                 StationBuyFilled24h = stationBuy,
                 StationSellFilled24h = stationSell,
                 Watched = watchedTypes.Contains(quote.TypeId),
+                StationDay = station is not null && station.Hours >= WatchCoverage.MinHours ? station.HighDay : null,
                 Hours = 0,
                 BuyVolume = quote.BuyVolume,
                 SellVolume = quote.SellVolume,

@@ -68,7 +68,8 @@ public sealed record PortfolioCandidate(
     decimal RelistsDay,
     decimal RelistCostDay,
     decimal RelistCostUnitDay,
-    decimal HorizonDays)
+    decimal HorizonDays,
+    bool StationVolume)
 {
     /// <summary>Прибыль/сутки для партии q: и маржа, и перестановки считаются от этой партии.</summary>
     public decimal ProfitDay(long q) => Margin * Math.Min(UnitsDay, q / HorizonDays) - RelistCostUnitDay * q;
@@ -96,7 +97,9 @@ public sealed record PortfolioRow(
     [property: JsonPropertyName("roi_day_pct")] decimal RoiDayPct,
     [property: JsonPropertyName("turnover_days")] decimal TurnoverDays,
     int Hours,
-    bool Partial);
+    bool Partial,
+    /// <summary>Объём измерен на станции; иначе — медиана региона.</summary>
+    [property: JsonPropertyName("station_volume")] bool StationVolume);
 
 public sealed record PortfolioTotals(
     int Positions,
@@ -140,14 +143,13 @@ public sealed class OptCand
 
 public static class PortfolioBuilder
 {
-    public static PortfolioResponse Build(
+    /// <summary>Кандидаты до подбора под капитал и слоты. Их же берёт автослежение.</summary>
+    public static (IReadOnlyList<PortfolioCandidate> List, PortfolioRejected Rejected) Candidates(
         PortfolioSettings settings,
         IReadOnlyList<(BoardRow Row, string Location)> sourced,
-        decimal brokerFee,
-        string? snapshotTime)
+        decimal brokerFee)
     {
         var exclude = new HashSet<int>(settings.Exclude ?? []);
-        var rejected = new PortfolioRejected(0, 0, 0, 0, 0, 0, 0, 0);
         var built = new List<PortfolioCandidate>();
         var noMargin = 0;
         var lowHours = 0;
@@ -185,6 +187,10 @@ public static class PortfolioBuilder
                 continue;
             }
 
+            // Измерили станцию — региону не верим: его объём проходит и через другие станции.
+            if (row.StationDay is long station && station < v.Value)
+                v = station;
+
             if (v.Value < settings.MinVolumeDay)
             {
                 lowVolume++;
@@ -203,7 +209,7 @@ public static class PortfolioBuilder
                 continue;
             }
 
-            var cand = BuildCandidate(row, loc, settings, brokerFee, v.Value);
+            var cand = BuildCandidate(row, loc, settings, brokerFee, v.Value, row.StationDay is not null);
             if (cand is null)
             {
                 lowProfit++;
@@ -240,9 +246,18 @@ public static class PortfolioBuilder
                 byType[c.TypeId] = c;
         }
 
-        rejected = new PortfolioRejected(
-            noMargin, lowHours, lowVolume, lowProfit, highCompetitors, unrealSpread, excluded, dedupDropped);
-        var candidates = byType.Values
+        return (byType.Values.ToList(), new PortfolioRejected(
+            noMargin, lowHours, lowVolume, lowProfit, highCompetitors, unrealSpread, excluded, dedupDropped));
+    }
+
+    public static PortfolioResponse Build(
+        PortfolioSettings settings,
+        IReadOnlyList<(BoardRow Row, string Location)> sourced,
+        decimal brokerFee,
+        string? snapshotTime)
+    {
+        var (list, rejected) = Candidates(settings, sourced, brokerFee);
+        var candidates = list
             .Select(c => new OptCand
             {
                 TypeId = c.TypeId,
@@ -285,7 +300,7 @@ public static class PortfolioBuilder
     }
 
     public static PortfolioCandidate? BuildCandidate(
-        BoardRow row, string location, PortfolioSettings settings, decimal brokerFee, long volumeDay)
+        BoardRow row, string location, PortfolioSettings settings, decimal brokerFee, long volumeDay, bool stationVolume = false)
     {
         var b = row.BestBuy;
         var s = row.BestSell;
@@ -317,7 +332,7 @@ public static class PortfolioBuilder
             row.TypeId, row.Name, location, b, s, m, row.MarginFrac, volumeDay, row.Hours,
             row.BuyOrders, row.SellOrders, row.BuyMoves, row.SellMoves,
             capMax, 0, 0, qMax, u, share, competitors,
-            Math.Max(buyRelists, sellRelists), unitCost * qMax, unitCost, horizon);
+            Math.Max(buyRelists, sellRelists), unitCost * qMax, unitCost, horizon, stationVolume);
         var profitMax = cand.ProfitDay(qMax);
         return profitMax <= 0 ? null : cand with { ProfitMax = profitMax, Rate = profitMax / capMax };
     }
@@ -481,7 +496,7 @@ public static class PortfolioBuilder
             s.Share * 100m, unitsDay, s.RelistsDay, s.RelistCostUnitDay * q, profit,
             cap > 0 ? profit / cap * 100m : 0,
             unitsDay > 0 ? q / unitsDay : 0,
-            s.Hours, partial);
+            s.Hours, partial, s.StationVolume);
     }
 }
 

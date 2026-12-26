@@ -132,6 +132,15 @@ internal static class Program
             await db.RemoveWatchAsync(typeId, locationId, ct);
             return Results.Ok(await db.ListWatchAsync(ct));
         });
+        app.MapGet("/api/watch/auto", async (MarketDb db, CancellationToken ct) =>
+            Results.Ok(new { max = await db.GetAutoWatchLimitAsync(ct), limit = AutoWatch.MaxLimit }));
+        app.MapPost("/api/watch/auto", async (AutoWatchRequest body, MarketDb db, CancellationToken ct) =>
+        {
+            if (body.Max is < 0 or > AutoWatch.MaxLimit)
+                return Results.BadRequest(new { error = $"От 0 до {AutoWatch.MaxLimit}" });
+            await db.SaveAutoWatchLimitAsync(body.Max, ct);
+            return Results.Ok(new { max = body.Max, types = await db.RefreshAutoWatchAsync(ct) });
+        });
         app.MapPost("/api/watch/poll", async (WatchPollService poll, CancellationToken ct) =>
         {
             await poll.PollOnceAsync(ct);
@@ -557,6 +566,7 @@ internal static class Program
         server.Wait(TimeSpan.FromSeconds(8));
     }
 
+    private sealed record AutoWatchRequest(int Max);
     private sealed record WatchAddRequest(int TypeId, long LocationId, int RegionId, string? Note);
     private sealed record WatchBatchRequest(IReadOnlyList<int>? TypeIds, long LocationId, int RegionId, string? Note);
     private sealed record NoteRequest(int TypeId, string? Note, bool? Blacklisted);

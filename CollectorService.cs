@@ -261,6 +261,16 @@ public sealed class CollectorService : BackgroundService
                 $"в снимке {count.ToString(CultureInfo.InvariantCulture)} предметов (Jita+Perimeter)",
                 null,
                 ct);
+            try
+            {
+                _log.LogInformation("Автослежение: предметов {Count}", await _db.RefreshAutoWatchAsync(ct));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Снимок уже записан: без автослежения он полноценный.
+                _log.LogWarning(ex, "Автослежение не обновилось");
+            }
+
             var needVol = await _db.TypesMissingVolumeAsync(200, ct);
             if (needVol.Count > 0)
                 await FetchVolumesAsync(needVol, ct);
